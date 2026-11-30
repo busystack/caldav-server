@@ -4,6 +4,8 @@ Maintained tests and protocol fixtures live in `src/test`, `qualification/` and
 `investigation/`. Generated logs, screenshots and intermediate execution records
 belong in CI artifacts or the external project audit archive.
 
+- [v0.2.0 client qualification](releases/0.2.0/verification.json) identifies the
+  exact executable and runtime inputs for the Thunderbird and GNOME editor profiles.
 - [v0.1.0 qualification](releases/0.1.0/README.md) records the qualified executable,
   runtime inputs, real-client scope, results and successful CI references.
 - [v0.0.1 summary](releases/0.0.1/summary.json) preserves historical identity and

@@ -385,9 +385,10 @@ creation form or wait for unused requests to expire before starting another.
 
 ### Thunderbird
 
-Version-scoped existing evidence covers Thunderbird 159.0 graphical workflows and
-157.0.1 native-provider tests; final engineering evidence records which profiles
-were rerun against this implementation. To configure:
+The release qualification covers Thunderbird 159.0 graphical workflows and the
+verification workflow uses Thunderbird 157.0.1 for native-provider tests. See the
+[release's client record](../qualification/evidence/releases/@VERSION@/verification.json).
+To configure:
 
 1. Open Calendar and choose **New Calendar → On the Network**.
 2. Enter the displayed username and server address as **Location**. Keep
@@ -403,7 +404,7 @@ data. After an application restart, confirm the data remains synchronized.
 
 ### GNOME Calendar / Evolution Data Server
 
-Existing version-scoped evidence covers Calendar **50.0** / EDS **3.56.2**. Use the
+The release qualification covers Calendar **50.0** / EDS **3.56.2** in America/Vancouver. Use the
 portal's **GNOME connection address**, which includes your username but no password;
 this wizard needs it to retain the authentication user after discovery.
 
