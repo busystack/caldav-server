@@ -470,7 +470,7 @@ class VersionAndProvenanceTest(unittest.TestCase):
             git(root, 'add', '.')
             git(root, 'commit', '--quiet', '-m', 'Later trusted controller')
             controller = git(root, 'rev-parse', 'HEAD')
-            state = {'tag': False, 'image': False, 'release': None, 'interrupted': False}
+            state = {'tag': False, 'image': False, 'release': None, 'interrupted': False, 'draft_visible': False}
             run = {'repository': {'full_name': publish.REPO}, 'head_repository': {'full_name': publish.REPO},
                 'head_sha': record['sourceCommit'], 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
                 'event': 'push', 'name': 'verify', 'path': '.github/workflows/ci.yml', 'id': 123, 'run_attempt': 2}
@@ -486,7 +486,14 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     self.assertEqual(fields, {'ref': 'refs/tags/' + versions.tag(record['version']), 'sha': record['sourceCommit']})
                     state['tag'] = True
                     return {}
-                if '/releases?per_page=' in path: return [state['release']] if state['release'] else []
+                if '/releases?per_page=' in path: return [state['release']] if state['release'] and state['draft_visible'] else []
+                if path.endswith('/releases') and method == 'POST':
+                    self.assertEqual(fields, {'tag_name': 'v0.1.0', 'target_commitish': record['sourceCommit'],
+                        'name': 'BusyStack CalDAV Server 0.1.0', 'body': notes.read_text(), 'draft': 'true',
+                        'prerelease': 'false', 'generate_release_notes': 'false'})
+                    state['release'] = {'id': 77, 'tag_name': 'v0.1.0', 'draft': True, 'prerelease': False, 'assets': [],
+                        'body': notes.read_text(), 'html_url': 'https://example.invalid/release'}
+                    return state['release']
                 if path.endswith('/releases/77'): return state['release']
                 self.fail('Unexpected API operation: ' + path)
             def download(run_id, name, destination):
@@ -503,14 +510,11 @@ class VersionAndProvenanceTest(unittest.TestCase):
             def execute(command, *args, **kwargs):
                 if command[0] == 'git': return real_run(command, *args, **kwargs)
                 self.assertNotIn(command[:2], (['docker', 'push'], ['docker', 'tag']))
-                if command[:3] == ['gh', 'release', 'create']:
-                    self.assertEqual(command[3], 'v0.1.0')
-                    state['release'] = {'id': 77, 'tag_name': 'v0.1.0', 'draft': True, 'assets': [],
-                        'body': notes.read_text(), 'html_url': 'https://example.invalid/release'}
                 if command[:3] == ['gh', 'release', 'upload']:
                     asset = Path(command[4])
                     if len(state['release']['assets']) == 1 and not state['interrupted']:
                         state['interrupted'] = True
+                        state['draft_visible'] = True
                         raise subprocess.CalledProcessError(1, command)
                     state['release']['assets'].append({'name': asset.name, 'digest': 'sha256:' + candidate.sha256(asset)})
                 if command[:3] == ['gh', 'release', 'edit']:
