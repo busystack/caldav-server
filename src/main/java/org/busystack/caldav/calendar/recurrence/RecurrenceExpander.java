@@ -106,21 +106,22 @@ public final class RecurrenceExpander {
     ranges.sort(
         Comparator.comparing(
             c -> TemporalSupport.instant(TemporalSupport.date(c, RECURRENCE_ID), zone)));
-    Duration padding = padding(parsed, components, zone, includeAlarms);
+    SearchPadding padding = padding(parsed, master, ranges, seed, zone, includeAlarms);
     Instant first =
         requested.start() == null
             ? TemporalSupport.instant(seed, zone)
-            : requested.start().minus(padding);
+            : requested.start().minus(padding.before());
     Instant last =
         requested.end() == null
             ? first.plus(Duration.ofDays(budget.limits().maximumRangeDays()))
-            : requested.end().plus(padding);
+            : requested.end().plus(padding.after());
     // Explicit RDATEs and detached instances may precede DTSTART; only skip the rule search.
     boolean searchRules = first.isBefore(last);
     if (Duration.between(first, last)
             .compareTo(
                 Duration.ofDays(budget.limits().maximumRangeDays() + 2L)
-                    .plus(padding.multipliedBy(2)))
+                    .plus(padding.before())
+                    .plus(padding.after()))
         > 0) throw QueryException.limit();
     if (floatingEnd != null && last.isAfter(floatingEnd)) throw QueryException.limit();
     for (var bound : parsed.zoneCoverage().values())
@@ -338,13 +339,7 @@ public final class RecurrenceExpander {
   }
 
   private Temporal[] ruleBounds(Instant first, Instant last, Temporal seed, ZoneId floating) {
-    ZoneId zone =
-        seed instanceof ZonedDateTime z
-            ? z.getZone()
-            : seed instanceof OffsetDateTime o
-                ? o.getOffset()
-                : seed instanceof Instant ? ZoneOffset.UTC : floating;
-    var rules = zone.getRules();
+    var rules = seriesZone(seed, floating).getRules();
     int smallest = rules.getOffset(first).getTotalSeconds(), largest = smallest;
     var transition = rules.nextTransition(first.minusNanos(1));
     while (transition != null && !transition.getInstant().isAfter(last)) {
@@ -364,13 +359,13 @@ public final class RecurrenceExpander {
 
   private static Temporal nativeRange(Instant value, Temporal seed, ZoneId zone) {
     if (seed instanceof LocalDate) return value.atZone(zone).toLocalDate();
-    ZoneId actual =
-        seed instanceof ZonedDateTime z
-            ? z.getZone()
-            : seed instanceof OffsetDateTime o
-                ? o.getOffset()
-                : seed instanceof Instant ? ZoneOffset.UTC : zone;
-    return value.atZone(actual).toLocalDateTime();
+    return value.atZone(seriesZone(seed, zone)).toLocalDateTime();
+  }
+
+  private static ZoneId seriesZone(Temporal seed, ZoneId floating) {
+    if (seed instanceof ZonedDateTime zoned) return zoned.getZone();
+    if (seed instanceof OffsetDateTime offset) return offset.getOffset();
+    return seed instanceof Instant ? ZoneOffset.UTC : floating;
   }
 
   private static Temporal resolveCandidate(Temporal candidate, Temporal seed, ZoneId zone) {
@@ -409,78 +404,145 @@ public final class RecurrenceExpander {
         && rid instanceof LocalDateTime before
         && replacement instanceof LocalDateTime after)
       return local.plus(Duration.between(before, after));
-    ZoneId seriesZone = TemporalSupport.zoned(seed, zone).getZone();
-    var before = TemporalSupport.zoned(rid, zone).withZoneSameInstant(seriesZone);
-    var after = TemporalSupport.zoned(replacement, zone).withZoneSameInstant(seriesZone);
+    ZoneId seriesZone = seriesZone(seed, zone);
     var original = TemporalSupport.zoned(value, zone).withZoneSameInstant(seriesZone);
-    // Preserve the series' wall-clock displacement even when an override uses another TZID or UTC.
-    Duration difference = Duration.between(before.toLocalDateTime(), after.toLocalDateTime());
-    // The two instants in a repeated wall-clock slot can still represent a real move.
+    var shift = zonedShift(rid, replacement, seriesZone, zone);
     Instant result =
-        difference.isZero()
-            ? original.toInstant().plus(Duration.between(before, after))
-            : ZonedDateTime.ofLocal(
-                    original.toLocalDateTime().plus(difference), seriesZone, original.getOffset())
-                .toInstant();
+        shift.wallClock()
+            ? ZonedDateTime.ofLocal(
+                    original.toLocalDateTime().plus(shift.amount()),
+                    seriesZone,
+                    original.getOffset())
+                .toInstant()
+            : original.toInstant().plus(shift.amount());
     return TemporalSupport.nativeBound(result, value, zone);
   }
 
-  private static Duration padding(
+  private record RangeShift(Duration amount, boolean wallClock) {}
+
+  private static RangeShift zonedShift(
+      Temporal rid, Temporal replacement, ZoneId seriesZone, ZoneId floating) {
+    var before = TemporalSupport.zoned(rid, floating).withZoneSameInstant(seriesZone);
+    var after = TemporalSupport.zoned(replacement, floating).withZoneSameInstant(seriesZone);
+    // Preserve the series' wall-clock displacement even when an override uses another TZID or UTC.
+    Duration difference = Duration.between(before.toLocalDateTime(), after.toLocalDateTime());
+    // The two instants in a repeated wall-clock slot can still represent a real move.
+    return difference.isZero()
+        ? new RangeShift(Duration.between(before, after), false)
+        : new RangeShift(difference, true);
+  }
+
+  private record SearchPadding(Duration before, Duration after) {}
+
+  private SearchPadding padding(
       CalendarContent.Parsed parsed,
-      List<Component> components,
+      Component master,
+      List<Component> ranges,
+      Temporal seed,
       ZoneId zone,
       boolean includeAlarms) {
-    Duration max = Duration.ZERO;
-    for (Component c : components) {
-      Temporal start = TemporalSupport.date(c, DTSTART);
-      if (start == null) continue;
-      for (String name : List.of(DTEND, DUE, RECURRENCE_ID)) {
+    Duration before = occurrenceExtent(parsed, master, seed, zone, includeAlarms);
+    Duration after = before;
+    Duration offsetSpan = null;
+    ZoneId seriesZone = seriesZone(seed, zone);
+    // Single-instance overrides are emitted separately. Only these templates affect rule dates.
+    for (Component range : ranges) {
+      Temporal start = TemporalSupport.date(range, DTSTART);
+      Temporal rid = TemporalSupport.date(range, RECURRENCE_ID);
+      Duration extent = occurrenceExtent(parsed, range, start, zone, includeAlarms);
+      RangeShift shift = new RangeShift(Duration.ZERO, false);
+      if (start instanceof LocalDate)
+        shift = new RangeShift(Duration.ofDays(ChronoUnit.DAYS.between(rid, start)), true);
+      else if (start instanceof LocalDateTime)
+        shift = new RangeShift(Duration.between(rid, start), true);
+      else if (start != null) shift = zonedShift(rid, start, seriesZone, zone);
+
+      Duration variation = Duration.ZERO;
+      if (shift.wallClock() && !shift.amount().isZero()) {
+        if (offsetSpan == null) offsetSpan = offsetSpan(seriesZone);
+        variation = offsetSpan;
+      }
+      // A moved instance can overlap the query by its full extent beyond its shifted start.
+      before = max(before, extent.plus(max(Duration.ZERO, shift.amount().plus(variation))));
+      after = max(after, extent.plus(max(Duration.ZERO, shift.amount().negated().plus(variation))));
+    }
+    return new SearchPadding(before, after);
+  }
+
+  private Duration offsetSpan(ZoneId zone) {
+    var rules = zone.getRules();
+    if (rules.isFixedOffset()) return Duration.ZERO;
+    // A wall-clock move's elapsed displacement differs by the offsets at its two ends.
+    var offsets = new IntSummaryStatistics();
+    offsets.accept(rules.getOffset(Instant.EPOCH).getTotalSeconds());
+    for (var transition : rules.getTransitions()) {
+      budget.charge(1);
+      offsets.accept(transition.getOffsetBefore().getTotalSeconds());
+      offsets.accept(transition.getOffsetAfter().getTotalSeconds());
+    }
+    for (var rule : rules.getTransitionRules()) {
+      budget.charge(1);
+      offsets.accept(rule.getOffsetBefore().getTotalSeconds());
+      offsets.accept(rule.getOffsetAfter().getTotalSeconds());
+    }
+    return Duration.ofSeconds(offsets.getMax() - offsets.getMin());
+  }
+
+  private static Duration occurrenceExtent(
+      CalendarContent.Parsed parsed,
+      Component c,
+      Temporal start,
+      ZoneId zone,
+      boolean includeAlarms) {
+    Duration extent = Duration.ZERO;
+    if (start != null) {
+      for (String name : List.of(DTEND, DUE)) {
         Temporal end = TemporalSupport.date(c, name);
-        if (end != null) {
-          Duration reach =
-              start instanceof LocalDate a && end instanceof LocalDate b
-                  ? durationBound(
-                      new TemporalSupport.CalendarDuration(
-                          ChronoUnit.DAYS.between(a, b), Duration.ZERO))
-                  : Duration.between(
-                          TemporalSupport.instant(start, zone), TemporalSupport.instant(end, zone))
-                      .abs();
-          if (reach.compareTo(max) > 0) max = reach;
-        }
+        if (end == null) continue;
+        Duration reach =
+            start instanceof LocalDate a && end instanceof LocalDate b
+                ? durationBound(
+                    new TemporalSupport.CalendarDuration(
+                        ChronoUnit.DAYS.between(a, b), Duration.ZERO))
+                : Duration.between(
+                        TemporalSupport.instant(start, zone), TemporalSupport.instant(end, zone))
+                    .abs();
+        extent = max(extent, reach);
       }
       if (start instanceof LocalDate
           && Set.of(Component.VEVENT, Component.VJOURNAL).contains(c.getName()))
-        max = max.compareTo(Duration.ofHours(60)) < 0 ? Duration.ofHours(60) : max;
-      if (c.getProperty(DURATION).isPresent()) {
-        Duration d =
-            durationBound(TemporalSupport.duration(parsed, c.getRequiredProperty(DURATION)));
-        if (d.compareTo(max) > 0) max = d;
-      }
+        extent = max(extent, Duration.ofHours(60));
+      if (c.getProperty(DURATION).isPresent())
+        extent =
+            max(
+                extent,
+                durationBound(TemporalSupport.duration(parsed, c.getRequiredProperty(DURATION))));
     }
-    if (includeAlarms) {
+    if (includeAlarms && c instanceof ComponentContainer<?> nested) {
       Duration alarmMax = Duration.ZERO;
-      for (Component c : components)
-        if (c instanceof ComponentContainer<?> nested)
-          for (Component alarm : nested.getComponents()) {
-            if (!alarm.getName().equals(Component.VALARM)) continue;
-            Trigger trigger = alarm.getRequiredProperty(TRIGGER);
-            if (trigger.isAbsolute()) continue;
-            Duration reach = durationBound(TemporalSupport.duration(parsed, trigger));
-            int repeat = alarm.getProperty(REPEAT).map(p -> ((Repeat) p).getCount()).orElse(0);
-            if (repeat < 0)
-              throw new QueryException(
-                  QueryException.Kind.INVALID_DATA, "Negative alarm repeat count");
-            if (repeat > 0)
-              reach =
-                  reach.plus(
-                      durationBound(
-                              TemporalSupport.duration(parsed, alarm.getRequiredProperty(DURATION)))
-                          .multipliedBy(repeat));
-            if (reach.compareTo(alarmMax) > 0) alarmMax = reach;
-          }
-      max = max.plus(alarmMax);
+      for (Component alarm : nested.getComponents()) {
+        if (!alarm.getName().equals(Component.VALARM)) continue;
+        Trigger trigger = alarm.getRequiredProperty(TRIGGER);
+        if (trigger.isAbsolute()) continue;
+        Duration reach = durationBound(TemporalSupport.duration(parsed, trigger));
+        int repeat = alarm.getProperty(REPEAT).map(p -> ((Repeat) p).getCount()).orElse(0);
+        if (repeat < 0)
+          throw new QueryException(QueryException.Kind.INVALID_DATA, "Negative alarm repeat count");
+        if (repeat > 0)
+          reach =
+              reach.plus(
+                  durationBound(
+                          TemporalSupport.duration(parsed, alarm.getRequiredProperty(DURATION)))
+                      .multipliedBy(repeat));
+        alarmMax = max(alarmMax, reach);
+      }
+      extent = extent.plus(alarmMax);
     }
-    return max;
+    return extent;
+  }
+
+  private static Duration max(Duration first, Duration second) {
+    return first.compareTo(second) >= 0 ? first : second;
   }
 
   private static Duration durationBound(TemporalSupport.CalendarDuration duration) {

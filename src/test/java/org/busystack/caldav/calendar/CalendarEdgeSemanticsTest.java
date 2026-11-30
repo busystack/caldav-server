@@ -2,16 +2,24 @@ package org.busystack.caldav.calendar;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.busystack.caldav.calendar.CalendarSemanticsTest.*;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
+import java.util.stream.Stream;
 import org.busystack.caldav.calendar.query.*;
 import org.busystack.caldav.calendar.query.CalendarFilter.*;
 import org.busystack.caldav.calendar.recurrence.CalendarRecurrence;
 import org.busystack.caldav.calendar.recurrence.RecurrenceExpander;
 import org.busystack.caldav.calendar.recurrence.TemporalSupport;
 import org.busystack.caldav.calendar.recurrence.WorkBudget;
+import org.busystack.caldav.config.DavCompatibilityProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CalendarEdgeSemanticsTest {
   @Test
@@ -138,6 +146,109 @@ class CalendarEdgeSemanticsTest {
       assertThat(point(calendar, "VEVENT", "2026-03-09T13:00:00Z")).as(start).isTrue();
       assertThat(point(calendar, "VEVENT", "2026-03-09T18:00:00Z")).as(start).isFalse();
     }
+  }
+
+  static Stream<Arguments> movedRangeCases() {
+    return Stream.of("VEVENT", "VTODO")
+        .flatMap(
+            type ->
+                Stream.of("", ";UNTIL=20260103T100000Z", ";COUNT=10")
+                    .flatMap(
+                        limit ->
+                            Stream.of("DURATION", type.equals("VEVENT") ? "DTEND" : "DUE")
+                                .map(end -> Arguments.of(type, limit, end))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("movedRangeCases")
+  void narrowReportsKeepTheOverlapOfAMovedOccurrence(String type, String limit, String end) {
+    String masterEnd = end.equals("DURATION") ? "DURATION:PT1H" : end + ":20260101T110000Z";
+    String overrideEnd = end.equals("DURATION") ? "DURATION:PT1H" : end + ":20260102T130000Z";
+    var calendar =
+        admitRangeCalendar(
+            type,
+            (event(
+                        null,
+                        "20260101T100000Z",
+                        "RRULE:FREQ=DAILY" + limit + "\r\n" + masterEnd + "\r\n")
+                    + event(
+                        ";RANGE=THISANDFUTURE:20260102T100000Z",
+                        "20260102T120000Z",
+                        overrideEnd + "\r\n"))
+                .replace("VEVENT", type));
+    assertMovedOccurrence(
+        calendar,
+        type,
+        range("2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"),
+        range("2026-01-03T12:30:00Z", "2026-01-03T12:45:00Z"),
+        "20260103T120000Z");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void narrowReportsKeepWallClockMovesAcrossDaylightSaving(boolean moveLater) {
+    String tzid = ";TZID=America/New_York";
+    String from = moveLater ? "20260307T090000" : "20260308T090000";
+    String to = moveLater ? "20260308T090000" : "20260307T090000";
+    var calendar =
+        admitRangeCalendar(
+            "VEVENT",
+            (event(null, "20260306T090000", "RRULE:FREQ=DAILY\r\nDURATION:PT30M\r\n")
+                    + event(tzid + ";RANGE=THISANDFUTURE:" + from, to, "DURATION:PT30M\r\n"))
+                .replace("DTSTART:", "DTSTART" + tzid + ":"));
+    assertMovedOccurrence(
+        calendar,
+        "VEVENT",
+        range("2026-03-10T00:00:00Z", "2026-03-11T00:00:00Z"),
+        range("2026-03-10T13:00:00Z", "2026-03-10T13:15:00Z"),
+        "20260310T130000Z");
+  }
+
+  private static CalendarContent.Parsed admitRangeCalendar(String type, String components) {
+    byte[] original =
+        ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack range overlap fixtures//EN\r\n"
+                + withBuiltinTimezones(components)
+                + "END:VCALENDAR\r\n")
+            .getBytes(StandardCharsets.UTF_8);
+    var admitted =
+        new CalendarAdmission(new DavCompatibilityProperties(true, true)).admit(original, type);
+    assertThat(admitted.content()).isEqualTo(original);
+    return admitted.parsed();
+  }
+
+  private static void assertMovedOccurrence(
+      CalendarContent.Parsed calendar,
+      String type,
+      TimeRange broad,
+      TimeRange narrow,
+      String start) {
+    var timezone = FloatingTimezone.of(UTC);
+    var expanded =
+        new CalendarRecurrence(QueryLimits.defaults())
+            .expand(calendar, broad, timezone)
+            .getComponents();
+    assertThat(expanded).hasSize(1);
+    assertThat(expanded.getFirst().getRequiredProperty("DTSTART").getValue()).isEqualTo(start);
+    assertThat(match(calendar, type, broad)).isTrue();
+    assertAll(
+        () -> assertThat(match(calendar, type, narrow)).as("calendar-query").isTrue(),
+        () ->
+            assertThat(
+                    new CalendarRecurrence(QueryLimits.defaults())
+                        .expand(calendar, narrow, timezone)
+                        .getComponents())
+                .as("expanded calendar-data")
+                .containsExactlyElementsOf(expanded),
+        () -> {
+          if (type.equals("VEVENT"))
+            assertThat(
+                    new CalendarFreeBusy(QueryLimits.defaults())
+                        .query(List.of(calendar), narrow, timezone))
+                .as("free/busy")
+                .containsExactly(
+                    new CalendarFreeBusy.BusyPeriod(
+                        narrow.start(), narrow.end(), CalendarFreeBusy.BusyType.BUSY));
+        });
   }
 
   @Test
