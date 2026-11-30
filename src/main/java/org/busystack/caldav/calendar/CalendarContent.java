@@ -1,6 +1,7 @@
 package org.busystack.caldav.calendar;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -8,19 +9,30 @@ import net.fortuna.ical4j.data.ParserException;
 import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Property;
+import net.fortuna.ical4j.model.TimeZoneRegistry;
 import org.busystack.caldav.calendar.query.BoundedTimeZoneRegistry;
 
 /** Strict model validation/indexing; admission supplies the authoritative representation octets. */
 public final class CalendarContent {
+  /** Keeps the calendar's timezone rules alive while its parsed dates are in use. */
   public record Parsed(
       String uid,
       Calendar calendar,
       java.util.Map<Property, String> lexicalValues,
-      java.util.Map<String, java.time.Instant> zoneCoverage) {
+      java.util.Map<String, java.time.Instant> zoneCoverage,
+      BoundedTimeZoneRegistry timezones) {
     public Parsed {
       lexicalValues =
           java.util.Collections.unmodifiableMap(new java.util.IdentityHashMap<>(lexicalValues));
       zoneCoverage = java.util.Map.copyOf(zoneCoverage);
+    }
+
+    public Parsed(
+        String uid,
+        Calendar calendar,
+        java.util.Map<Property, String> lexicalValues,
+        java.util.Map<String, java.time.Instant> zoneCoverage) {
+      this(uid, calendar, lexicalValues, zoneCoverage, null);
     }
 
     public Parsed(String uid, Calendar calendar) {
@@ -34,11 +46,22 @@ public final class CalendarContent {
     public String lexicalValue(Property property) {
       return lexicalValues.getOrDefault(property, property.getValue());
     }
+
+    public ZoneId zoneId(String tzid) {
+      return timezones == null ? TimeZoneRegistry.getGlobalZoneId(tzid) : timezones.getZoneId(tzid);
+    }
   }
 
   public static final int MAX_BYTES = 1048576;
 
+  private static final Set<String> COLLECTION_COMPONENTS =
+      Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL);
+
   private CalendarContent() {}
+
+  public static boolean supportsCollectionComponent(String component) {
+    return component != null && COLLECTION_COMPONENTS.contains(component);
+  }
 
   public static Parsed parse(byte[] bytes, String supportedComponent) {
     if (bytes.length == 0 || bytes.length > MAX_BYTES)
@@ -70,6 +93,7 @@ public final class CalendarContent {
       CalendarConstraints.validate(model, lexical.values(model));
       String uid = null;
       int masters = 0;
+      java.time.temporal.Temporal masterStart = null;
       Set<java.time.temporal.Temporal> recurrenceIds = new HashSet<>();
       for (var component : model.getComponents()) {
         if (Component.VTIMEZONE.equals(component.getName())) continue;
@@ -88,14 +112,21 @@ public final class CalendarContent {
           throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_OBJECT);
         uid = current;
         var recurrence = component.getProperty(Property.RECURRENCE_ID);
-        if (recurrence.isEmpty()) masters++;
-        else if (!recurrenceIds.add(
+        if (recurrence.isEmpty()) {
+          masters++;
+          masterStart =
+              org.busystack.caldav.calendar.recurrence.TemporalSupport.date(
+                  component, Property.DTSTART);
+        } else if (!recurrenceIds.add(
             recurrenceKey((net.fortuna.ical4j.model.property.DateProperty<?>) recurrence.get())))
           throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_OBJECT);
       }
       if (uid == null || masters > 1)
         throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_OBJECT);
-      return new Parsed(uid, model, lexical.values(model), registry.coverage());
+      if (masterStart != null)
+        for (var identity : recurrenceIds)
+          CalendarConstraints.validateRecurrenceIdentity(masterStart, identity);
+      return new Parsed(uid, model, lexical.values(model), registry.coverage(), registry);
     } catch (CalendarValidationException ex) {
       throw ex;
     } catch (IllegalArgumentException ex) {

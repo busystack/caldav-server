@@ -31,21 +31,26 @@ public final class CalendarQuery {
 
   public boolean matches(
       CalendarContent.Parsed parsed, ComponentFilter filter, FloatingTimezone timezone) {
-    validate(filter);
-    var temporalRanges = new ArrayList<TimeRange>();
-    collectAllRanges(filter, temporalRanges);
-    for (var range : temporalRanges) CalendarTemporalCoverage.check(parsed, range, timezone);
-    if (!filter.name().equals("VCALENDAR"))
-      throw QueryException.invalid("The root component filter must target VCALENDAR");
-    if (filter.notDefined()) return false;
-    if (filter.timeRange() != null) throw unsupported();
-    if (!properties(parsed, parsed.calendar(), null, filter.properties(), timezone.zoneId()))
-      return false;
-    for (ComponentFilter child : filter.components())
-      if (!components(parsed, parsed.calendar().getComponents(), child, null, timezone))
+    try {
+      validate(filter);
+      var temporalRanges = new ArrayList<TimeRange>();
+      collectAllRanges(filter, temporalRanges);
+      for (var range : temporalRanges) CalendarTemporalCoverage.check(parsed, range, timezone);
+      if (!filter.name().equals("VCALENDAR"))
+        throw QueryException.invalid("The root component filter must target VCALENDAR");
+      if (filter.notDefined()) return false;
+      if (filter.timeRange() != null) throw unsupported();
+      if (!properties(parsed, parsed.calendar(), null, filter.properties(), timezone.zoneId()))
         return false;
-    if (++matchedResources > limits.maximumInstances()) throw QueryException.limit();
-    return true;
+      for (ComponentFilter child : filter.components())
+        if (!components(parsed, parsed.calendar().getComponents(), child, null, timezone))
+          return false;
+      if (++matchedResources > limits.maximumInstances()) throw QueryException.limit();
+      return true;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(parsed);
+      java.lang.ref.Reference.reachabilityFence(timezone);
+    }
   }
 
   private boolean components(
@@ -57,8 +62,7 @@ public final class CalendarQuery {
     var selected = available.stream().filter(c -> c.getName().equals(filter.name())).toList();
     if (filter.notDefined()) return selected.isEmpty();
     if (selected.isEmpty()) return false;
-    boolean primary =
-        filter.name().equals(Component.VEVENT) || filter.name().equals(Component.VTODO);
+    boolean primary = CalendarContent.supportsCollectionComponent(filter.name());
     TimeRange window = window(filter);
     List<Occurrence> occurrences;
     if (primary && window != null)

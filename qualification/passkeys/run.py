@@ -73,13 +73,24 @@ def main():
     parser.add_argument("--oidc", action="store_true", help="Also qualify a real Keycloak login across distinct reserved test sites")
     parser.add_argument("--restore", action="store_true", help="Qualify actual HTTPS authentication, content and sync after restoring an older database")
     parser.add_argument("--groups", action="store_true", help="Require the V9 group-management and owner-sharing browser workflow")
+    parser.add_argument("--portability-crash", action="store_true", help="Kill the owned application during an actual import transaction and verify rollback/restart/fresh import")
+    parser.add_argument("--gnome", action="store_true", help="Also drive the installed GNOME connection wizard in an isolated home/DBus/private Xvfb session")
+    parser.add_argument("--gnome-only", action="store_true", help="Target only real MFA, portal collection/credential setup and the native GNOME connection wizard")
     parser.add_argument("--workload", action="store_true", help="Measure the bounded independent-client workload during local HTTPS restoration")
     parser.add_argument("--clients", action="store_true", help="Run existing Python/native Thunderbird correctness profiles on the packaged server, without performance workload")
     parser.add_argument("--client-python", default=os.environ.get("BUSYSTACK_CLIENT_PYTHON", str(ROOT / ".client-venv/bin/python")))
+    parser.add_argument("--evidence-directory", type=Path, default=ROOT / "target/qualification/portal-browser",
+                        help="Parent directory for local browser qualification evidence")
     parser.add_argument("--workload-output", default=str(ROOT / "target/qualification/workload.json"))
     parser.add_argument("--strict-sync-depth", action="store_true", help="Explicit false override; default qualification leaves the setting absent")
     parser.add_argument("--thunderbird-binary", default=os.environ.get("BUSYSTACK_THUNDERBIRD_BINARY", str(ROOT / ".client-tools/thunderbird/thunderbird")))
     args = parser.parse_args()
+    if args.gnome_only:
+        if args.groups or args.oidc or args.restore or args.workload or args.clients or args.strict_sync_depth or args.portability_crash:
+            parser.error("--gnome-only is a separate targeted setup profile; run full browser/security profiles independently")
+        args.gnome = True
+    if args.gnome and args.oidc:
+        parser.error("The installed GNOME fixture uses localhost TLS, not the browser container's reserved OIDC hostnames")
     if args.clients and (not args.restore or args.oidc or args.strict_sync_depth):
         parser.error("--clients requires local --restore and the default synchronization compatibility profile")
     if args.clients and (not Path(args.client_python).is_file() or not os.access(args.thunderbird_binary, os.X_OK)):
@@ -160,7 +171,8 @@ def main():
         issuer = None
         if args.oidc:
             operations.execute(["docker", "image", "inspect", oidc.IMAGE], environment)
-            upstream_override, issuer = oidc.configure(ROOT, directory, base, operations.execute, environment)
+            upstream_override, issuer = oidc.configure(
+                ROOT, directory, base, operations.execute, environment)
             environment["COMPOSE_FILE"] += ":" + str(upstream_override)
         environments = [environment.copy()]
         checkpoint = recovery.Checkpoint(ROOT, directory, operations, base, oidc if args.oidc else None, issuer, environments) if args.restore else None
@@ -171,6 +183,8 @@ def main():
             checkpoint.exchange.touch(mode=0o600)
             if args.workload:
                 checkpoint.workload = {"python": args.client_python, "output": args.workload_output, "thunderbird": args.thunderbird_binary}
+        evidence = args.evidence_directory.resolve() / project
+        evidence.mkdir(parents=True, mode=0o700)
         browser = None
         sharing_load = None
         try:
@@ -208,12 +222,22 @@ def main():
                 browser_command += ["--env", "BUSYSTACK_BROWSER_CAPACITY=true"]
             if args.groups:
                 browser_command += ["--env", "BUSYSTACK_BROWSER_GROUPS=true"]
+            if args.portability_crash:
+                browser_command += ["--env", "BUSYSTACK_PORTABILITY_CRASH=true"]
+            if args.gnome:
+                gnome_exchange = directory / "gnome-client.json"
+                gnome_exchange.touch(mode=0o600)
+                browser_command += ["--volume", f"{gnome_exchange}:/fixture/gnome-client.json:rw",
+                    "--env", "BUSYSTACK_GNOME_EXCHANGE=/fixture/gnome-client.json"]
+                if args.gnome_only:
+                    browser_command += ["--env", "BUSYSTACK_GNOME_ONLY=true"]
             if checkpoint is not None:
                 browser_command += ["--env", "BUSYSTACK_BROWSER_RESTORE=true", "--env", "BUSYSTACK_BROWSER_RECOVERY_FILE=/fixture/recovery.json",
                     "--env", "BUSYSTACK_BROWSER_RECOVERY_PASSWORD_FILE=/fixture/restore-password",
                     "--env", "BUSYSTACK_BROWSER_READER_PASSWORD_FILE=/fixture/reader-restore-password",
                     "--volume", f"{directory / 'reader-restore-password'}:/fixture/reader-restore-password:ro",
                     "--volume", f"{checkpoint.exchange}:/fixture/recovery.json:rw", "--volume", f"{directory / 'restore-password'}:/fixture/restore-password:ro"]
+            browser_command += ["--volume", f"{evidence}:/evidence:rw", "--env", "BUSYSTACK_PORTAL_EVIDENCE=/evidence"]
             browser_command.append(args.browser_image)
             browser = subprocess.Popen(
                 browser_command,
@@ -226,7 +250,7 @@ def main():
             selector.register(browser.stdout, selectors.EVENT_READ)
             pending = b""
             signals = set()
-            deadline = time.monotonic() + (1200 if args.restore else 600)
+            deadline = time.monotonic() + (1200 if args.restore else 600) + (240 if args.gnome else 0)
             password = (directory / "bootstrap-password").read_text().strip()
             while time.monotonic() < deadline:
                 events = selector.select(timeout=1)
@@ -243,7 +267,40 @@ def main():
                     line = raw.decode(errors="replace")
                     print(line.replace(password, "[redacted]"), flush=True)
                     signals.add(line)
-                    if line == "READY_CAPACITY_SHARING" and checkpoint is not None and args.workload:
+                    if line == "READY_PORTABILITY_CRASH_ARM" and args.portability_crash:
+                        operations.sql(environment, "CREATE FUNCTION qualification_import_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.uid='interrupted-b' THEN PERFORM pg_sleep(30); END IF; RETURN NEW; END $$; CREATE TRIGGER qualification_import_pause BEFORE INSERT ON calendar_resources FOR EACH ROW EXECUTE FUNCTION qualification_import_pause();")
+                        browser.stdin.write(b"PORTABILITY_CRASH_ARMED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_PORTABILITY_CRASH_REQUESTED" and args.portability_crash:
+                        stop = time.monotonic() + 45
+                        while operations.sql(environment, "SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'INSERT INTO calendar_resources%';") != "1":
+                            if time.monotonic() > stop:
+                                raise RuntimeError("The real import did not reach the second-write interruption checkpoint")
+                            threading.Event().wait(.25)
+                        operations.compose(environment, "kill", "--signal", "SIGKILL", "application")
+                        # DDL waits for the interrupted backend to release its transaction locks.
+                        operations.sql(environment, "DROP TRIGGER qualification_import_pause ON calendar_resources; DROP FUNCTION qualification_import_pause();")
+                        assert operations.sql(environment, "SELECT count(*) FROM calendar_resources WHERE uid IN ('interrupted-a','interrupted-b');") == "0"
+                        operations.compose(environment, "up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "application")
+                        ready(base, directory / "ca.pem", args.proxy)
+                        browser.stdin.write(b"PORTABILITY_CRASH_RESTARTED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_PORTABILITY_CRASH_VERIFY" and args.portability_crash:
+                        assert operations.sql(environment, "SELECT count(*) FROM calendar_resources WHERE uid IN ('interrupted-a','interrupted-b');") == "2"
+                        (evidence / "portability-process-interruption.json").write_text(json.dumps({"imageId": args.application_image, "interruptedAt": "PostgreSQL second resource insert; first write was uncommitted", "signal": "SIGKILL", "resourcesAfterRollback": 0, "resourcesAfterFreshImport": 2, "pendingPreviewInvalidAfterRestart": True}, indent=2) + "\n")
+                        browser.stdin.write(b"PORTABILITY_CRASH_VERIFIED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_GNOME" and args.gnome:
+                        gnome_fixture = json.loads(gnome_exchange.read_text())
+                        gnome_fixture["ca"] = str(directory / "ca.pem")
+                        gnome_fixture["displayImage"] = args.browser_image
+                        gnome_exchange.write_text(json.dumps(gnome_fixture))
+                        subprocess.run(["/usr/bin/python3", str(ROOT / "qualification/clients/gnome.py"),
+                            "--fixture", str(gnome_exchange), "--output", str(evidence)], check=True, timeout=250)
+                        gnome_exchange.write_text("{}")
+                        browser.stdin.write(b"GNOME_VERIFIED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_CAPACITY_SHARING" and checkpoint is not None and args.workload:
                         sharing_load = sharing_capacity.SharingCapacity(checkpoint, environment)
                         sharing_load.seed()
                         browser.stdin.write(b"CAPACITY_SHARING_SEEDED\n")
@@ -286,17 +343,43 @@ def main():
             except subprocess.TimeoutExpired as error:
                 raise RuntimeError("Browser qualification exceeded its deadline") from error
             assert result == 0, "Browser qualification failed"
+            if args.gnome_only:
+                assert "NATIVE_CONNECTION_SETUP_ONLY_PASSED" in signals
+                print("PASS: targeted real MFA, portal collection/credential setup and native GNOME connection wizard. Recovery, OAuth, groups, restore and restart are unexecuted in this targeted profile.")
+                return
             for expected in ("PASSWORD_PLUS_WEBAUTHN_AND_MUTATION_PASSED", "BROWSER_SINGLE_USE_PRIMARY_PLUS_RECOVERY_CODE_RESET_AND_FRESH_MFA_PASSED", "BROWSER_DAV_CREDENTIAL_ISSUANCE_DISPLAY_ONCE_AND_REVOCATION_PASSED", "BROWSER_S256_CONSENT_TOKEN_REFRESH_AND_GRANT_REVOCATION_PASSED", "BROWSER_CONSENT_WITHOUT_CSRF_REJECTED", "PERSISTED_PASSKEY_AFTER_RESTART_PASSED", "DISABLED_SESSION_AND_PASSKEY_PASSED"):
                 assert expected in signals, expected
             if args.oidc:
                 assert "CROSS_SITE_ORGANIZATION_PLUS_PASSKEY_AND_NONADMIN_PROVISIONING_PASSED" in signals
             if args.groups:
                 assert "BROWSER_GROUP_MEMBERSHIP_UPDATE_DELETE_AND_OWNER_GRANTS_PASSED" in signals
+            if args.portability_crash:
+                assert "PORTABILITY_PROCESS_INTERRUPTION_ROLLBACK_RESTART_AND_FRESH_IMPORT_PASSED" in signals
             if args.restore:
                 assert "HTTPS_RESTORE_OLD_ACCESS_REJECTED_FRESH_MFA_DAV_OAUTH_CONTENT_AND_SYNC_PASSED" in signals
                 assert "HTTPS_RESTORE_SHARED_RECIPIENT_FRESH_MFA_READ_WRITE_DENIAL_AND_REVOCATION_PASSED" in signals
             print("PASS: trusted test-CA HTTPS, Chromium virtual CTAP2 enrollment/assertion, password+passkey MFA enforcement, session rotation, persistence across restart, disabled-session/passkey denial.")
         except Exception:
+            # Coarse fixture liveness only: never print environment, request bodies or credentials.
+            for service in ("application", "reverse-proxy") if args.proxy else ("application",):
+                try:
+                    identifiers = operations.compose(environment, "ps", "--all", "--quiet", service).splitlines()
+                    if not identifiers:
+                        raise RuntimeError("Fixture service unavailable")
+                    state = json.loads(operations.execute(["docker", "inspect", identifiers[0]], environment))[0]
+                    print("QUALIFICATION_SERVICE_STATE=" + json.dumps({
+                        "service": service, "image": state["Image"],
+                        "status": state["State"]["Status"], "running": state["State"]["Running"],
+                        "oomKilled": state["State"]["OOMKilled"], "exitCode": state["State"]["ExitCode"],
+                        "restartCount": state["RestartCount"],
+                    }, sort_keys=True), flush=True)
+                except (RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+                    print("QUALIFICATION_SERVICE_STATE_UNAVAILABLE=" + service, flush=True)
+            try:
+                with tls.opener(directory / "ca.pem").open(base + "/login", timeout=5) as diagnostic:
+                    print("QUALIFICATION_HOST_LOGIN_STATUS=" + str(diagnostic.status), flush=True)
+            except Exception as diagnostic_failure:
+                print("QUALIFICATION_HOST_LOGIN_FAILURE=" + type(diagnostic_failure).__name__, flush=True)
             # Emit only sanitized error diagnostics from this disposable application, before cleanup.
             try:
                 raw = operations.compose(environment, "logs", "--no-log-prefix", "--tail", "120", "application")
@@ -310,6 +393,14 @@ def main():
                     if value: raw = raw.replace(value, "[redacted]")
             raw = re.sub(r"[A-Za-z0-9_+/=-]{40,}", "[redacted-value]", raw)
             raw = re.sub(r"([?&](?:code|state|code_challenge)=)[^&\s)\"]+", r"\1[redacted]", raw)
+            if args.gnome:
+                # Coarse native-client troubleshooting only; never retain paths, headers or bodies.
+                from collections import Counter
+                responses = Counter((method,status) for method,status in re.findall(
+                    r"surface=dav method=([A-Z]+) status=(\d+|unavailable)",raw))
+                (evidence / 'gnome-dav-response-summary.json').write_text(json.dumps([
+                    {'method':method,'status':status,'count':count}
+                    for (method,status),count in sorted(responses.items())],indent=2)+'\n')
             for line in raw.splitlines():
                 if any(marker in line for marker in (" ERROR ", "Caused by:", "APPLICATION FAILED", "Description:", "Reason:", "Action:")):
                     print("APPLICATION_DIAGNOSTIC " + line, flush=True)

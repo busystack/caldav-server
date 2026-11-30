@@ -29,6 +29,21 @@ The primary RFCs, their verified errata and relevant update boundaries are recor
 
 ## iCalendar representation and semantics
 
+VJOURNAL collections hold one journal UID set per CalDAV resource. RFC 4791
+section 9.9 applies a point predicate to DATE-TIME, a nominal local day to DATE,
+and excludes journals without DTSTART from time-range matches. Component-only
+inventory includes undated entries. For RDATE PERIOD values, the server uses
+the start for journal REPORT matching. RFC 5545 section 3.8.5.2 defines generic
+PERIOD duration overrides without a journal-specific interaction with the
+CalDAV table. Report expansion leaves journal end and duration properties
+absent. Journal resources do not contribute to busy time. Storage admission and
+the release's provider qualification are tracked separately in the
+[journal admission record](../qualification/evidence/vjournal-admission.md).
+
+Journals can carry nested VSTATUS components with a parent STATUS and one
+STATUS in each child. The VTODO status values PENDING and FAILED remain
+task-specific. [RFC 10051 sections 8 and 12.1](https://www.rfc-editor.org/rfc/rfc10051.html#section-8).
+
 | Obligation — RFC5545 / RFC6868 | Evidence and boundaries |
 | --- | --- |
 | Complete resources, properties and parameters | `CalendarContent` validates with iCal4j while PostgreSQL keeps accepted UTF-8 bytes. GET/HEAD validators and ordinary round trips do not reconstruct objects from derived indexes. Independent-client fixtures cover Unicode, unknown X-properties and alarms. Synthetic parser/parameter tests additionally cover unknown parameters, organizer/attendee and ATTACH preservation; these are distinct evidence sources. No external ATTACH/TZURL retrieval is performed; a local socket test verifies the non-fetch boundary. |
@@ -46,7 +61,7 @@ The primary RFCs, their verified errata and relevant update boundaries are recor
 | Scoped tokens and invalid state | Stable tokens include collection identity, state generation and global recovery epoch. Opaque continuation state is additionally bound to the requesting account, fixed lower/upper revisions, cursor, retention floor and 24-hour expiry; every page rechecks account state and current collection authorization; sharing/group changes and restoration invalidate affected state. Invalid/wrong-collection/old-generation/retention-expired tokens fail with valid-sync-token. Revoked permissions cannot use old tokens to access content. |
 | Limited results and interrupted responses | Initial and incremental pages honor the RFC 6578 truncated 207/collection-507/continuation-token contract. Valid positive client result ceilings above the server page cap are accepted and capped, including integers larger than a Java int. An explicit empty property selection still produces a successful empty propstat for each changed member. The cursor records the last delivered name at a frozen watermark; incomplete pages never append the latest live revision. Retry does not consume a token. Writes above the watermark, deletions, delete/recreate and names across cursor boundaries are delivered by the subsequent stable-token traversal. Metadata requests do not fetch bodies. Calendar-data pages additionally bound retained raw bodies and charge selected serialized XML, escaping, properties and construction work. A first item that cannot fit fails explicitly without a successful token; a truncated page must make progress. `SyncPagingIT` covers more than 10,000 resources and 32 MiB, small pages, metadata/content, concurrent mutations, retries, retention, revocation and restart. No separate pagination API or PROPFIND pagination is invented. |
 | History retention | Change records, immutable resource bodies and property snapshots are retained indefinitely by default; protect historical private data in PostgreSQL backups. Transactional `CalendarStore.pruneHistory` minimum-token invalidation is tested; there is no automatic history-pruning job or exposed operator API. Expired continuation rows are independently reclaimed in bounded batches; expiry enforcement does not depend on that cleanup. Monitor growth as described in [operations](operations.md). |
-| Restart/restore | Durable PostgreSQL state survives process restarts. Offline restore rotates recovery/account epochs, disables every account and clears restored factors/sessions/DAV/OAuth credentials before individually verified recovery; restoration also clears durable continuation rows while retaining authoritative version/property history, so old tokens and credentials cannot silently revive. Forward migrations V10–V13 preserve already-applied V1–V9 checksums. `SyncPagingIT` exercises V9 upgrade; the packaged operation and HTTPS restoration entry points cover the new schema and inherited property metadata. Prior local and real-provider HTTPS restoration passed old-token rejection, fresh synchronization, authoritative task bytes and separately recovered READ-recipient access/revocation; these are separate from database-only checks. |
+| Restart/restore | Durable PostgreSQL state survives process restarts. Offline restore rotates recovery/account epochs, disables every account and clears restored factors/sessions/DAV/OAuth credentials before individually verified recovery; restoration also clears durable continuation rows while retaining authoritative version/property history, so old tokens and credentials cannot silently revive. Forward migrations V10–V14 preserve already-applied V1–V9 checksums. `SyncPagingIT` exercises V9 upgrade; the packaged operation and HTTPS restoration entry points cover the new schema and inherited property metadata. Prior local and real-provider HTTPS restoration passed old-token rejection, fresh synchronization, authoritative task bytes and separately recovered READ-recipient access/revocation; these are separate from database-only checks. |
 
 ## Authentication and application scope
 

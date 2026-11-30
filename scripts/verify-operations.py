@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+from ipaddress import IPv4Network
 from pathlib import Path
 import secrets
 import subprocess
@@ -165,7 +166,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
     parser.add_argument("--baseline-image", help="Existing qualified internal baseline for actual replacement; not an older public release")
+    parser.add_argument("--fixture-network-pool", type=IPv4Network, help="Available private /24 for disposable /28 fixture networks if Docker default pools are exhausted")
     args = parser.parse_args()
+    if args.fixture_network_pool and (not args.fixture_network_pool.is_private or args.fixture_network_pool.prefixlen > 24):
+        parser.error("--fixture-network-pool must be a private /24 or larger network")
+    args.fixture_networks = (iter(args.fixture_network_pool.subnets(new_prefix=28))
+                             if args.fixture_network_pool else None)
     if not args.image or any(character.isspace() for character in args.image):
         parser.error("--image must be a single Docker image reference")
     if args.baseline_image and any(character.isspace() for character in args.baseline_image):
@@ -182,6 +188,7 @@ def main():
 
 def verify(args, initial_version):
     print("OPERATIONS_PROFILE=" + ("same-version" if initial_version is None else "restore-V9-then-upgrade"), flush=True)
+    fixture_networks = getattr(args, "fixture_networks", None)
     projects = []
     with tempfile.TemporaryDirectory(prefix="busystack-operations-") as directory:
         private = Path(directory)
@@ -198,7 +205,12 @@ def verify(args, initial_version):
             f"    image: {json.dumps(initial_image)}\n"
             "    ports: !override\n      - '127.0.0.1::8080'\n"
         )
+        if fixture_networks:
+            with override.open("a") as settings:
+                settings.write("networks:\n  default:\n    ipam:\n      config:\n        - subnet: ${BUSYSTACK_QUALIFICATION_SUBNET:?fixture subnet required}\n")
         environment = os.environ.copy()
+        if fixture_networks:
+            environment["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(fixture_networks))
         environment.update(development_environment(initial_image))
         environment.update(
             COMPOSE_FILE=f"{ROOT / 'compose.yaml'}:{override}",
@@ -214,22 +226,30 @@ def verify(args, initial_version):
         try:
             projects.append(environment.copy())
             compose(environment, "up", "-d", "--wait", "--wait-timeout", "120", "database")
-            compose(
-                environment,
-                "run",
-                "--rm",
-                "--no-deps",
-                "--user",
-                f"{os.getuid()}:{os.getgid()}",
-                "--volume",
-                f"{private / 'bootstrap-password'}:/bootstrap-password:ro",
-                "application",
-                "--spring.main.web-application-type=none",
-                "--busystack.bootstrap=true",
-                "--busystack.bootstrap-username=opsadmin",
-                "--busystack.bootstrap-password-file=/bootstrap-password",
-                *([] if initial_version is None else ["--spring.flyway.target=" + initial_version]),
-            )
+            if initial_version is not None:
+                # Create an historical schema, not a current initializer against missing
+                # future security tables. This is explicitly a database fixture.
+                compose(environment, "run", "--rm", "--no-deps", "application",
+                    "--spring.main.web-application-type=none", "--spring.flyway.target=" + initial_version)
+                sql(environment, "INSERT INTO accounts(id,username,display_name,password_hash,administrator) VALUES (gen_random_uuid(),'opsadmin','Operations Administrator','qualification-unusable-verifier',true);")
+                print("OPERATIONS_V9_SCHEMA_ONLY_FIXTURE_NO_CURRENT_BOOTSTRAP", flush=True)
+            else:
+                compose(
+                    environment,
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "--user",
+                    f"{os.getuid()}:{os.getgid()}",
+                    "--volume",
+                    f"{private / 'bootstrap-password'}:/bootstrap-password:ro",
+                    "application",
+                    "--spring.main.web-application-type=none",
+                    "--busystack.bootstrap=true",
+                    "--busystack.bootstrap-username=opsadmin",
+                    "--busystack.bootstrap-password-file=/bootstrap-password",
+                    *([] if initial_version is None else ["--spring.flyway.target=" + initial_version]),
+                )
             print("OPERATIONS_SCHEMA_VERSIONS=" + sql(environment, "SELECT string_agg(version,',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success AND version IS NOT NULL;"), flush=True)
             content = (
                 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
@@ -295,6 +315,24 @@ END; $fixture$;
 COMMIT;
 """,
             )
+            journal_checksum = None
+            if initial_version is None and baseline_image is None:
+                journal = (
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+                    "PRODID:-//BusyStack Operations Fixture//EN\r\n"
+                    "BEGIN:VJOURNAL\r\nUID:operations-journal-fixture\r\n"
+                    "DTSTAMP:20261125T000000Z\r\nDESCRIPTION;LANGUAGE=en:Journal entry\r\n"
+                    "DESCRIPTION;LANGUAGE=fr:Entrée\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n"
+                ).encode()
+                journal_checksum = hashlib.sha256(journal).hexdigest()
+                sql(environment, f"""BEGIN;
+INSERT INTO collections(id,owner_id,name,component,revision)
+  SELECT '55555555-5555-4555-8555-555555555555',id,'Journal recovery fixture','VJOURNAL',1
+  FROM accounts WHERE username='opsadmin';
+INSERT INTO calendar_resources(collection_id,name,uid,content,etag,revision)
+  VALUES ('55555555-5555-4555-8555-555555555555','journal.ics','operations-journal-fixture',
+          decode('{journal.hex()}','hex'),'"{journal_checksum}"',1);
+COMMIT;""")
             epoch = sql(environment, "SELECT recovery_epoch FROM system_state WHERE id=1;")
             initial_verifier = sql(environment, "SELECT password_hash FROM accounts WHERE username='opsadmin';")
             has_federation = sql(environment, "SELECT to_regclass('public.external_identities') IS NOT NULL;") == "t"
@@ -322,12 +360,24 @@ COMMIT;
                 actual = execute(["docker", "inspect", "--format", "{{.Image}}", compose(environment, "ps", "--quiet", "application")], environment)
                 assert actual == args.image
                 assert sql(environment, "SELECT encode(content,'hex') || etag FROM calendar_resources ORDER BY collection_id,name;") == baseline_data
-                assert sql(environment, "SELECT json_agg(row_to_json(h) ORDER BY installed_rank) FROM flyway_schema_history h;") == baseline_history
-                print("OPERATIONS_BASELINE_REPLACEMENT_PRESERVED_DATA_ETAGS_AND_MIGRATION_HISTORY", flush=True)
+                upgraded_history = json.loads(sql(environment, "SELECT json_agg(row_to_json(h) ORDER BY installed_rank) FROM flyway_schema_history h;"))
+                previous_history = json.loads(baseline_history)
+                assert upgraded_history[:len(previous_history)] == previous_history
+                assert [row['version'] for row in upgraded_history] == [str(n) for n in range(1, 20)]
+                assert sql(environment, "SELECT initialized FROM installation_state WHERE id=1;") == "t"
+                print("OPERATIONS_BASELINE_REPLACEMENT_PRESERVED_DATA_ETAGS_AND_PRIOR_MIGRATION_HISTORY_ADDED_V15_V16_V17_V18_V19", flush=True)
             compose(environment, "restart", "application")
             compose(environment, "up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "application")
             checks(environment)
             if initial_version is None:
+                sql(environment, """INSERT INTO browser_issuance_intents
+                    (id,account_id,security_epoch,purpose,context,expires_at)
+                    SELECT gen_random_uuid(),id,security_epoch,'APPLICATION_PASSWORD','generic:security',now()+interval '15 minutes'
+                    FROM accounts WHERE username='opsadmin';""")
+                assert sql(environment, "SELECT count(*) FROM browser_issuance_intents;") == "1"
+                sql(environment, """INSERT INTO browser_flow_state(scope,section,payload,expires_at)
+                    VALUES ('ops-browser-scope','journey','{}',now()+interval '15 minutes');""")
+                assert sql(environment, "SELECT count(*) FROM browser_flow_state;") == "1"
                 execute(["./scripts/backup.sh", str(archive)], environment)
             execute(["./scripts/backup.sh", str(archive)], environment, expected=2)
             compose(environment, "stop", "application")
@@ -335,9 +385,25 @@ COMMIT;
 
             restored = environment.copy()
             restored["COMPOSE_PROJECT_NAME"] += "-restore"
+            if fixture_networks:
+                restored["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(fixture_networks))
             projects.append(restored)
             compose(restored, "up", "-d", "--wait", "--wait-timeout", "120", "database")
             execute(["./scripts/restore.sh", str(archive)], restored)
+            if initial_version is None:
+                assert sql(restored, "SELECT count(*) FROM browser_issuance_intents;") == "0"
+                print("OPERATIONS_RESTORED_ISSUANCE_INTENTS_CLEARED", flush=True)
+                assert sql(restored, "SELECT count(*) FROM browser_flow_state;") == "0"
+                print("OPERATIONS_RESTORED_BROWSER_FLOWS_CLEARED", flush=True)
+            if journal_checksum is not None:
+                assert sql(restored, """SELECT c.component || '|' || encode(sha256(r.content),'hex')
+                    || '|' || r.etag FROM calendar_resources r JOIN collections c ON c.id=r.collection_id
+                    JOIN calendar_resource_versions v ON v.collection_id=r.collection_id
+                        AND v.name=r.name AND v.revision=r.revision AND v.content=r.content AND v.etag=r.etag
+                    JOIN dav_bindings b ON b.collection_id=c.id AND b.home_id=c.owner_id
+                    WHERE r.uid='operations-journal-fixture';""") == (
+                        f'VJOURNAL|{journal_checksum}|"{journal_checksum}"')
+                print("OPERATIONS_JOURNAL_BYTES_ETAG_COMPONENT_HISTORY_AND_BINDING_PRESERVED", flush=True)
             if initial_version is not None:
                 assert sql(restored, "SELECT max(version::integer) FROM flyway_schema_history WHERE version IS NOT NULL;") == "9"
                 assert sql(restored, "SELECT count(*) FROM accounts WHERE enabled;") == "0"
@@ -346,18 +412,18 @@ COMMIT;
                 compose(restored, "up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "application")
                 checks(restored)
                 assert sql(restored, "SELECT count(*) FROM accounts WHERE enabled;") == "0"
-                assert sql(restored, "SELECT string_agg(version,',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success AND version IS NOT NULL;") == "1,2,3,4,5,6,7,8,9,10,11,12,13"
+                assert sql(restored, "SELECT string_agg(version,',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success AND version IS NOT NULL;") == "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19"
                 compose(restored, "stop", "application")
-                print("OPERATIONS_V9_INVALIDATION_THEN_STARTUP_UPGRADE_TO_V13_PASSED", flush=True)
+                print("OPERATIONS_V9_INVALIDATION_THEN_STARTUP_UPGRADE_TO_V19_PASSED", flush=True)
             result = json.loads(
                 sql(
                     restored,
                     """SELECT json_build_object(
 'accounts',(SELECT count(*) FROM accounts),
 'enabled_accounts',(SELECT count(*) FROM accounts WHERE enabled),
-'owner',(SELECT a.username FROM accounts a JOIN collections c ON c.owner_id=a.id),
+'owner',(SELECT a.username FROM accounts a JOIN collections c ON c.owner_id=a.id WHERE c.component='VEVENT'),
 'permission',(SELECT permission FROM collection_members),
-'content_sha256',(SELECT encode(sha256(content),'hex') FROM calendar_resources),
+'content_sha256',(SELECT encode(sha256(content),'hex') FROM calendar_resources WHERE name='fixture.ics'),
 'epoch',(SELECT recovery_epoch::text FROM system_state),
 'credentials',(SELECT count(*) FROM dav_credentials),
 'continuations',(SELECT count(*) FROM sync_continuations),
@@ -376,7 +442,8 @@ COMMIT;
             assert result["registered_clients"] == 1
             assert result["permission"] == "READ" and result["content_sha256"] == checksum
             assert result["epoch"] != epoch and result["history"] == 1
-            assert result["continuations"] == 0 and result["versions"] == 1
+            assert result["continuations"] == 0
+            assert result["versions"] == (2 if journal_checksum is not None else 1)
             assert result["history_properties"] == 1
             for key in ("enabled_accounts", "credentials", "grants", "consents", "passkeys", "active_families", "tables_not_owned_by_app"):
                 assert result[key] == 0, key
@@ -400,13 +467,16 @@ COMMIT;
 'folder_xml',(SELECT xml FROM dav_binding_properties WHERE namespace='urn:busystack:operations'),
 'collection_xml',(SELECT xml FROM dav_collection_properties WHERE namespace='urn:busystack:operations'),
 'resource_xml',(SELECT xml FROM dav_resource_properties WHERE namespace='urn:busystack:operations'));"""))
-                assert binding_data['bindings'] == 3 and binding_data['folder'] == 'Recovery folder ü'
+                assert binding_data['bindings'] == (4 if journal_checksum is not None else 3)
+                assert binding_data['folder'] == 'Recovery folder ü'
                 assert binding_data['owner_path'] == '11111111-1111-4111-8111-111111111111'
                 for key, value in [('folder_xml', 'folder'), ('collection_xml', 'collection'), ('resource_xml', 'resource')]:
                     assert binding_data[key] == '<o:preserved xmlns:o="urn:busystack:operations">' + value + '</o:preserved>'
             if has_sessions:
                 assert sql(restored, "SELECT (SELECT count(*) FROM spring_session)+(SELECT count(*) FROM spring_session_attributes)+(SELECT count(*) FROM account_recovery_codes)+(SELECT count(*) FROM webauthn_ceremonies)+(SELECT count(*) FROM login_throttle);") == "0"
                 assert sql(restored, "SELECT security_epoch FROM accounts WHERE username='opsadmin';") != account_generation
+            assert sql(restored, "SELECT initialized AND code_verifier IS NULL FROM installation_state WHERE id=1;") == "t"
+            print("OPERATIONS_RESTORED_INITIALIZATION_REMAINS_CLOSED", flush=True)
             compose(
                 restored,
                 "run", "--rm", "--no-deps", "--user", f"{os.getuid()}:{os.getgid()}",
@@ -430,7 +500,7 @@ COMMIT;
             checks(restored)
             if initial_version is None:
                 compose(environment, "stop", "application")
-                negative_restores(environment, private, projects)
+                negative_restores(environment, private, projects, fixture_networks)
             print("PASS: packaged startup, non-root/read-only runtime, probes, configured discovery/issuer, DAV challenge, restart, database backup/restore, data/ownership/share preservation, restored credential/grant invalidation, controlled local/external account recovery (including rejected external subject mismatch).")
             print("Not qualified here: interactive authentication, HTTP calendar/task content operations, HTTPS/proxy paths or independent clients.")
         except Exception:
@@ -454,7 +524,7 @@ COMMIT;
                 compose(created, "down", "--volumes", "--remove-orphans", "--timeout", "10")
 
 
-def negative_restores(source, private, projects):
+def negative_restores(source, private, projects, networks=None):
     """Malformed histories are restored only into new owned DBs, never started as applications."""
     assert "application" not in compose(source, "ps", "--status", "running", "--services").splitlines()
     original = sql(source, "SELECT json_agg(row_to_json(h) ORDER BY installed_rank) FROM flyway_schema_history h;")
@@ -462,7 +532,7 @@ def negative_restores(source, private, projects):
     restore_history = "DELETE FROM flyway_schema_history; INSERT INTO flyway_schema_history SELECT * FROM json_populate_recordset(NULL::flyway_schema_history,'" + escaped + "'::json);"
     appended = "INSERT INTO flyway_schema_history(installed_rank,version,description,type,script,checksum,installed_by,execution_time,success) SELECT max(installed_rank)+1,{version},'Deliberate negative fixture','SQL','negative.sql',0,'busystack',0,true FROM flyway_schema_history;"
     cases = [
-        ("future", appended.format(version="'14'"), "supports schema versions 1 through 13"),
+        ("future", appended.format(version="'20'"), "supports schema versions 1 through 19"),
         ("failed", "UPDATE flyway_schema_history SET success=false WHERE version='13';", "Failed migration history"),
         ("gap", "DELETE FROM flyway_schema_history WHERE version='6';", "Gap in migration history"),
         ("duplicate", appended.format(version="'13'"), "Duplicate migration versions"),
@@ -477,6 +547,8 @@ def negative_restores(source, private, projects):
             sql(source, restore_history)
         target = source.copy()
         target["COMPOSE_PROJECT_NAME"] += "-negative-" + label
+        if networks:
+            target["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(networks))
         projects.append(target)
         compose(target, "up", "-d", "--wait", "--wait-timeout", "120", "database")
         result = subprocess.run(["./scripts/restore.sh", str(archive)], cwd=ROOT, env=target,

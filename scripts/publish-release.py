@@ -10,6 +10,7 @@ from pathlib import Path
 import posixpath
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = 'busystack/caldav-server'
 REGISTRY = 'ghcr.io/' + REPO
 REQUIRED = {'release-tools', 'application', 'dependency-audit'}
+ATTESTATION_ATTEMPTS = 60
+ATTESTATION_RETRY_SECONDS = 5
 
 
 def module(name, filename):
@@ -41,7 +44,11 @@ def command(*args):
 def api(path, missing=False, method='GET', fields=None):
     arguments = ['gh', 'api', '--method', method, path]
     for key, value in (fields or {}).items():
-        arguments += ['-f', f'{key}={value}']
+        # --raw-field serializes every value as a JSON string.  Use gh's typed
+        # field form for booleans/numbers required by REST request schemas.
+        typed = isinstance(value, (bool, int))
+        encoded = str(value).lower() if isinstance(value, bool) else str(value)
+        arguments += ['-F' if typed else '-f', f'{key}={encoded}']
     result = subprocess.run(arguments, capture_output=True, text=True)
     if result.returncode:
         if missing and '(HTTP 404)' in result.stderr:
@@ -63,6 +70,47 @@ def release_for_tag(tag):
         page += 1
     assert len(matches) <= 1, 'Ambiguous release tag'
     return matches[0] if matches else None
+
+
+def create_draft_release(tag, source_sha, version, notes):
+    """Create a draft and retain its API identity without a draft-list race."""
+    release = api(f'repos/{REPO}/releases', method='POST', fields={
+        'tag_name': tag,
+        'target_commitish': source_sha,
+        'name': 'BusyStack CalDAV Server ' + version,
+        'body': notes,
+        'draft': True,
+        'prerelease': False,
+        'generate_release_notes': False,
+    })
+    assert release and release['tag_name'] == tag, 'Created draft release has the wrong tag'
+    assert release['draft'], 'Created release is not a draft'
+    assert not release['prerelease'], 'Created release is unexpectedly a prerelease'
+    assert (release.get('body') or '').strip() == notes.strip(), 'Created draft release notes changed'
+    return release
+
+
+def verify_release_attestation(tag):
+    """Wait briefly for GitHub's signed immutable-release attestation.
+
+    GitHub creates this service-side attestation after publication. It is not
+    necessarily queryable in the same second that a draft becomes immutable;
+    retry only that documented visibility race and fail all other CLI errors.
+    """
+    arguments = ['gh', 'release', 'verify', tag, '--repo', REPO, '--format', 'json']
+    last_error = ''
+    for attempt in range(ATTESTATION_ATTEMPTS):
+        result = subprocess.run(arguments, capture_output=True, text=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        last_error = ((result.stderr or '') + (result.stdout or '')).strip()
+        if 'no attestations for tag ' not in last_error:
+            raise RuntimeError('Release attestation verification failed: ' + last_error[:500])
+        if attempt + 1 < ATTESTATION_ATTEMPTS:
+            time.sleep(ATTESTATION_RETRY_SECONDS)
+    raise RuntimeError('Release attestation did not become available within '
+                       + str(ATTESTATION_ATTEMPTS * ATTESTATION_RETRY_SECONDS)
+                       + ' seconds: ' + last_error[:500])
 
 
 def verify_source(source_sha, controller_sha, phase):
@@ -366,9 +414,10 @@ def main():
     journal(log, 'version-image-created-or-matched', {'digest': digest})
     if not release:
         notes = staged / 'release-notes.md'
-        subprocess.run(['gh', 'release', 'create', versions.tag(args.version), '--repo', REPO, '--verify-tag', '--draft', '--title', 'BusyStack CalDAV Server ' + args.version, '--notes-file', str(notes)], check=True)
-        release = release_for_tag(versions.tag(args.version))
-        assert release, 'Created draft release is not visible'
+        # The releases listing can lag after draft creation (and the by-tag endpoint
+        # deliberately excludes drafts).  Preserve the create response instead of
+        # treating that transient visibility gap as a failed publication.
+        release = create_draft_release(versions.tag(args.version), args.source_sha, args.version, notes.read_text())
     journal(log, 'release-created-or-matched', {'releaseId': release['id'], 'draft': release['draft'], 'tag': release['tag_name']})
     expected = stage['assets']
     existing = {asset['name']: asset for asset in release['assets']}
@@ -387,7 +436,7 @@ def main():
     published = api(f'repos/{REPO}/releases/{release["id"]}')
     assert published['tag_name'] == versions.tag(args.version) and published['immutable'] and not published['draft']
     journal(log, 'immutable-release-published', {'url': published['html_url'], 'digest': digest})
-    attestation = json.loads(command('gh', 'release', 'verify', versions.tag(args.version), '--repo', REPO, '--format', 'json'))
+    attestation = verify_release_attestation(versions.tag(args.version))
     candidate.write_json(work / 'release-attestation.json', attestation)
     for asset in sorted(payload.iterdir()):
         subprocess.run(['gh', 'release', 'verify-asset', versions.tag(args.version), str(asset), '--repo', REPO], check=True)

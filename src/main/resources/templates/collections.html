@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Calendars, tasks &amp; journals')}"></head>
+<body><header th:replace="~{fragments/layout :: header}"></header>
+<main id="main" tabindex="-1">
+  <th:block th:replace="~{fragments/layout :: feedback}"></th:block>
+  <div class="page-heading">
+    <div><h1>Calendars, tasks &amp; journals</h1><p>Manage your resources and sharing. Use a compatible app to edit the contents.</p></div>
+    <a class="button" th:href="@{/collections/new}">Create a resource</a>
+  </div>
+  <nav aria-label="Resource scope">
+    <a th:href="@{/collections(q=${query})}" th:attr="aria-current=${scope == 'all' ? 'true' : null}">All</a>
+    <a th:href="@{/collections(scope='owned',q=${query})}" th:attr="aria-current=${scope == 'owned' ? 'true' : null}">Owned by me</a>
+    <a th:href="@{/collections(scope='shared',q=${query})}" th:attr="aria-current=${scope == 'shared' ? 'true' : null}">Shared with me</a>
+  </nav>
+  <form th:if="${setup.owned + setup.shared > 0 or !query.isEmpty()}" method="get" th:action="@{/collections}" class="filters">
+    <input type="hidden" name="scope" th:value="${scope}">
+    <label>Search by name<input name="q" th:value="${query}" maxlength="200"></label>
+    <button class="secondary">Search</button>
+    <a th:if="${!query.isEmpty()}" th:href="@{/collections(scope=${scope})}">Clear search</a>
+  </form>
+  <section th:if="${collectionPage.rows.isEmpty()}" class="empty">
+    <h2 th:text="${collectionPage.page > 0 ? 'No resources on this page' :
+        (!query.isEmpty() ? 'No resources match your search' :
+        (scope == 'shared' ? 'Nothing is shared with you yet' :
+        (scope == 'owned' and setup.shared > 0 ? 'You do not own any resources yet' : 'No resources yet')))}"></h2>
+    <p th:if="${scope == 'shared' and query.isEmpty() and collectionPage.page == 0}">An owner can share a resource using your username.</p>
+    <p th:if="${setup.owned + setup.shared == 0 and scope != 'shared' and query.isEmpty() and collectionPage.page == 0}">
+      You can also <a th:href="@{/portability}">import existing data</a> into a destination you create.
+    </p>
+  </section>
+  <div class="table-scroll" th:unless="${collectionPage.rows.isEmpty()}" tabindex="0" role="region" aria-labelledby="resource-caption">
+    <table>
+      <caption id="resource-caption">Available resources</caption>
+      <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Owner</th><th scope="col">Access</th></tr></thead>
+      <tbody>
+        <tr th:each="c : ${collectionPage.rows}">
+          <td><a th:href="@{/collections/{id}(id=${c.id})}" th:text="${c.name}"></a></td>
+          <td th:text="${c.type}"></td><td th:text="${c.owned ? 'You' : c.ownerName}"></td><td th:text="${c.access}"></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <nav th:replace="~{fragments/layout :: pagination('/collections',${collectionPage})}"></nav>
+</main><footer th:replace="~{fragments/layout :: footer}"></footer></body></html>

@@ -153,6 +153,226 @@ class DavHttpIT {
   }
 
   @Test
+  void rfc10051TasksRoundTripThroughReportsSyncAndConditionalWrites() throws Exception {
+    for (String status : List.of("PENDING", "FAILED", "NEEDS-ACTION")) {
+      String collection = create("current-" + status.toLowerCase(), "VTODO");
+      String member = collection + "task.ics";
+      String original =
+          "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Current tasks//EN\r\n"
+              + "BEGIN:VTODO\r\nUID:current-"
+              + status
+              + "\r\nDTSTAMP:20261108T000000Z\r\n"
+              + "DURATION:PT1H\r\nSTATUS:"
+              + status
+              + "\r\nSUMMARY:First\r\n"
+              + "ESTIMATED-DURATION:PT30M\r\nTASK-MODE:CLIENT\r\n"
+              + "X-PRESERVE;X-PARAM=exact:café 日本語\r\n"
+              + "BEGIN:VSTATUS\r\nSTATUS:"
+              + status
+              + "\r\nREASON:urn:example:reason\r\nSUBSTATE:X-WAIT\r\nEND:VSTATUS\r\n"
+              + "BEGIN:PARTICIPANT\r\nUID:participant\r\nPARTICIPANT-TYPE:ACTIVE\r\n"
+              + "REASON:https://example.invalid/reason\r\nPERCENT-COMPLETE:25\r\nEND:PARTICIPANT\r\n"
+              + "END:VTODO\r\nEND:VCALENDAR\r\n";
+      var created =
+          send("PUT", member, original, "Content-Type", "text/calendar", "If-None-Match", "*");
+      assertThat(created.statusCode()).isEqualTo(201);
+      String etag = created.headers().firstValue("ETag").orElseThrow();
+      assertThat(send("GET", member, "").body()).isEqualTo(original);
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT content FROM calendar_resources WHERE name='task.ics' AND uid=?",
+                  byte[].class,
+                  "current-" + status))
+          .isEqualTo(original.getBytes(StandardCharsets.UTF_8));
+      String select =
+          "<C:calendar-multiget xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'><D:prop><D:getetag/><C:calendar-data/></D:prop><D:href>/team/dav"
+              + member
+              + "</D:href></C:calendar-multiget>";
+      var multiget = send("REPORT", collection, select);
+      assertThat(multiget.statusCode()).isEqualTo(207);
+      assertThat(text(multiget, "urn:ietf:params:xml:ns:caldav", "calendar-data"))
+          .isEqualTo(original);
+      var queried =
+          send(
+              "REPORT",
+              collection,
+              query(
+                  "<C:comp-filter name='VTODO'><C:time-range start='20300101T000000Z' end='20300102T000000Z'/></C:comp-filter>"),
+              "Depth",
+              "1");
+      assertThat(queried.statusCode()).isEqualTo(207);
+      assertThat(text(queried, "urn:ietf:params:xml:ns:caldav", "calendar-data"))
+          .isEqualTo(original);
+      String syncBody =
+          sync("", 100)
+              .replace(
+                  "<D:getetag/>",
+                  "<D:getetag/><C:calendar-data xmlns:C='urn:ietf:params:xml:ns:caldav'/>");
+      var initial = send("REPORT", collection, syncBody, "Depth", "0");
+      assertThat(initial.statusCode()).isEqualTo(207);
+      assertThat(text(initial, "urn:ietf:params:xml:ns:caldav", "calendar-data"))
+          .isEqualTo(original);
+      String token = text(initial, "DAV:", "sync-token");
+      String edited = original.replace("SUMMARY:First", "SUMMARY:Independent edit");
+      assertThat(
+              send("PUT", member, edited, "Content-Type", "text/calendar", "If-Match", etag)
+                  .statusCode())
+          .isEqualTo(204);
+      var incremental =
+          send(
+              "REPORT",
+              collection,
+              syncBody.replace(
+                  "<D:sync-token></D:sync-token>", "<D:sync-token>" + token + "</D:sync-token>"),
+              "Depth",
+              "0");
+      assertThat(incremental.statusCode()).isEqualTo(207);
+      assertThat(text(incremental, "urn:ietf:params:xml:ns:caldav", "calendar-data"))
+          .isEqualTo(edited);
+      assertThat(
+              send("PUT", member, original, "Content-Type", "text/calendar", "If-Match", etag)
+                  .statusCode())
+          .isEqualTo(412);
+      String current = send("GET", member, "").headers().firstValue("ETag").orElseThrow();
+      assertThat(
+              send(
+                      "PUT",
+                      member,
+                      edited.replace("STATUS:" + status, "STATUS:BOGUS"),
+                      "Content-Type",
+                      "text/calendar",
+                      "If-Match",
+                      current)
+                  .statusCode())
+          .isEqualTo(403);
+      assertThat(send("GET", member, "").body()).isEqualTo(edited);
+      assertThat(send("GET", member, "").headers().firstValue("ETag")).contains(current);
+    }
+  }
+
+  @Test
+  void invalidCurrentTaskMetadataCannotChangeStoredBytesOrSyncState() throws Exception {
+    String calendar = create("task-metadata-atomicity", "VTODO");
+    UUID collection = datedCollection("task-metadata-atomicity");
+    int index = 0;
+    for (String fields :
+        List.of(
+            "BEGIN:VSTATUS\r\nSTATUS:FAILED\r\nREASON:relative-reason\r\nEND:VSTATUS\r\n",
+            "BEGIN:VSTATUS\r\nSTATUS:FAILED\r\nSUBSTATE:NOT A TOKEN\r\nEND:VSTATUS\r\n",
+            "REASON:urn:example:reason\r\n",
+            "SUBSTATE:ERROR\r\n",
+            "BEGIN:PARTICIPANT\r\nUID:p\r\nPARTICIPANT-TYPE:ACTIVE\r\n"
+                + "REASON:urn:reason:first\r\nREASON:urn:reason:second\r\nEND:PARTICIPANT\r\n",
+            "BEGIN:PARTICIPANT\r\nUID:p\r\nPARTICIPANT-TYPE:ACTIVE\r\n"
+                + "PERCENT-COMPLETE:10\r\nPERCENT-COMPLETE:20\r\nEND:PARTICIPANT\r\n")) {
+      String resource = calendar + index++ + ".ics";
+      String valid =
+          "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Metadata atomicity//EN\r\n"
+              + "BEGIN:VTODO\r\nUID:metadata-"
+              + index
+              + "\r\nDTSTAMP:20261109T000000Z\r\n"
+              + "STATUS:FAILED\r\nDURATION:PT1H\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+      String invalid = valid.replace("END:VTODO", fields + "END:VTODO");
+      var empty = admissionHistoryState(collection);
+      assertThat(send("PUT", resource, invalid, "If-None-Match", "*").statusCode()).isEqualTo(403);
+      assertThat(send("GET", resource, "").statusCode()).isEqualTo(404);
+      assertThat(admissionHistoryState(collection)).isEqualTo(empty);
+      assertThat(send("PUT", resource, valid, "If-None-Match", "*").statusCode()).isEqualTo(201);
+      var before = send("GET", resource, "");
+      String etag = before.headers().firstValue("ETag").orElseThrow();
+      String token = currentCollectionToken(calendar);
+      var state = admissionHistoryState(collection);
+      var rejected = send("PUT", resource, invalid, "If-Match", etag);
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "valid-calendar-data")).isNotNull();
+      var after = send("GET", resource, "");
+      assertThat(after.body()).isEqualTo(valid);
+      assertThat(after.headers().firstValue("ETag")).hasValue(etag);
+      assertThat(admissionHistoryState(collection)).isEqualTo(state);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+    }
+  }
+
+  @Test
+  void uriAndStructuredStatusFailuresAreAtomicAndRepeatedTimezoneNamesRoundTrip() throws Exception {
+    String calendar = create("core-syntax", "VEVENT");
+    UUID collection = datedCollection("core-syntax");
+    int index = 0;
+    for (String field :
+        List.of(
+            "URL:relative",
+            "ATTENDEE:relative",
+            "ORGANIZER:relative",
+            "ATTACH:relative",
+            "ATTENDEE;MEMBER=\"relative\":mailto:a@example.invalid",
+            "DESCRIPTION;ALTREP=\"relative\":Text",
+            "X-URI;VALUE=URI:relative",
+            "REQUEST-STATUS:2;Success",
+            "REQUEST-STATUS:2.0",
+            "ATTENDEE;CUTYPE=BAD VALUE:mailto:a@example.invalid",
+            "ATTENDEE;ROLE=BAD VALUE:mailto:a@example.invalid",
+            "ATTENDEE;PARTSTAT=BAD VALUE:mailto:a@example.invalid",
+            "RELATED-TO;RELTYPE=BAD VALUE:other",
+            "X-OPAQUE;VALUE=BAD VALUE:opaque",
+            "RECURRENCE-ID;RANGE=THISANDPRIOR:20261109T090000Z")) {
+      String resource = calendar + index++ + ".ics";
+      String valid = event("core-syntax-" + index, "Preserved");
+      String invalid = valid.replace("END:VEVENT", field + "\r\nEND:VEVENT");
+      var empty = admissionHistoryState(collection);
+      assertThat(send("PUT", resource, invalid, "If-None-Match", "*").statusCode()).isEqualTo(403);
+      assertThat(send("GET", resource, "").statusCode()).isEqualTo(404);
+      assertThat(admissionHistoryState(collection)).isEqualTo(empty);
+      assertThat(send("PUT", resource, valid, "If-None-Match", "*").statusCode()).isEqualTo(201);
+      String etag = send("GET", resource, "").headers().firstValue("ETag").orElseThrow();
+      String token = currentCollectionToken(calendar);
+      var state = admissionHistoryState(collection);
+      var rejected = send("PUT", resource, invalid, "If-Match", etag);
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "valid-calendar-data")).isNotNull();
+      var after = send("GET", resource, "");
+      assertThat(after.body()).isEqualTo(valid);
+      assertThat(after.headers().firstValue("ETag")).hasValue(etag);
+      assertThat(admissionHistoryState(collection)).isEqualTo(state);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+    }
+    String names = "TZNAME;LANGUAGE=en:Fixed\r\nTZNAME;LANGUAGE=de:Fest\r\n";
+    String body =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Timezone names//EN\r\n"
+            + "BEGIN:VTIMEZONE\r\nTZID:Qualification/Fixed\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n"
+            + "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0200\r\n"
+            + names
+            + "END:STANDARD\r\nEND:VTIMEZONE\r\n"
+            + "BEGIN:VEVENT\r\nUID:timezone-names\r\nDTSTAMP:20261109T000000Z\r\n"
+            + "DTSTART;TZID=Qualification/Fixed:20261109T090000\r\nDURATION:PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    String resource = calendar + "timezone.ics";
+    assertThat(send("PUT", resource, body, "If-None-Match", "*").statusCode()).isEqualTo(201);
+    assertThat(send("GET", resource, "").body()).isEqualTo(body);
+    var result =
+        send(
+            "REPORT",
+            calendar,
+            query(
+                "<C:comp-filter name='VEVENT'><C:prop-filter name='UID'><C:text-match>timezone-names</C:text-match></C:prop-filter></C:comp-filter>"),
+            "Depth",
+            "1");
+    assertThat(result.statusCode()).isEqualTo(207);
+    assertThat(text(result, DavXml.CAL, "calendar-data")).isEqualTo(body);
+    var expanded =
+        send(
+            "REPORT",
+            calendar,
+            query("<C:comp-filter name='VEVENT'/>")
+                .replace(
+                    "<C:calendar-data/>",
+                    "<C:calendar-data><C:expand start='20261109T060000Z' end='20261109T080000Z'/></C:calendar-data>"),
+            "Depth",
+            "1");
+    assertThat(expanded.statusCode()).isEqualTo(207);
+    assertThat(expanded.body()).contains("DTSTART:20261109T070000Z");
+    assertThat(send("GET", resource, "").body()).isEqualTo(body);
+  }
+
+  @Test
   void discoveryUsesStablePrincipalAndRealComponentCapabilities() throws Exception {
     var root =
         send(
@@ -324,6 +544,94 @@ class DavHttpIT {
     assertThat(send("REPORT", calendar, sync("urn:invalid", 100)).statusCode()).isEqualTo(403);
     String another = create("another", "VEVENT");
     assertThat(send("REPORT", another, sync(token, 100)).statusCode()).isEqualTo(403);
+  }
+
+  @Test
+  void mixedFloatingDateFormsFailBeforeCreationOrConditionalReplacement() throws Exception {
+    for (String field : List.of("DTEND", "DUE", "RECURRENCE-ID")) {
+      String kind = field.equals("DUE") ? "VTODO" : "VEVENT";
+      String calendar = create("date-form-" + field, kind);
+      UUID collection = datedCollection("date-form-" + field);
+      for (boolean floatingStart : List.of(true, false)) {
+        String resource = calendar + floatingStart + ".ics";
+        String valid =
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Date form regression//EN\r\nBEGIN:"
+                + kind
+                + "\r\nUID:form-"
+                + field
+                + floatingStart
+                + "\r\nDTSTAMP:20261109T000000Z\r\nDTSTART:20261109T090000Z\r\n"
+                + field
+                + ":20261109T100000Z\r\nEND:"
+                + kind
+                + "\r\nEND:VCALENDAR\r\n";
+        String invalid =
+            floatingStart
+                ? valid.replace("DTSTART:20261109T090000Z", "DTSTART:20261109T090000")
+                : valid.replace(field + ":20261109T100000Z", field + ":20261109T100000");
+        var empty = admissionHistoryState(collection);
+        var create =
+            send("PUT", resource, invalid, "Content-Type", "text/calendar", "If-None-Match", "*");
+        assertThat(create.statusCode()).isEqualTo(403);
+        assertThat(DavXml.child(xml(create), DavXml.CAL, "valid-calendar-data")).isNotNull();
+        assertThat(send("GET", resource, "").statusCode()).isEqualTo(404);
+        assertThat(admissionHistoryState(collection)).isEqualTo(empty);
+        assertThat(send("PUT", resource, valid, "If-None-Match", "*").statusCode()).isEqualTo(201);
+        String etag = send("GET", resource, "").headers().firstValue("ETag").orElseThrow();
+        String token = currentCollectionToken(calendar);
+        var state = admissionHistoryState(collection);
+        var replace =
+            send("PUT", resource, invalid, "Content-Type", "text/calendar", "If-Match", etag);
+        assertThat(replace.statusCode()).isEqualTo(403);
+        assertThat(DavXml.child(xml(replace), DavXml.CAL, "valid-calendar-data")).isNotNull();
+        var after = send("GET", resource, "");
+        assertThat(after.body()).isEqualTo(valid);
+        assertThat(after.headers().firstValue("ETag")).hasValue(etag);
+        assertThat(admissionHistoryState(collection)).isEqualTo(state);
+        assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+      }
+    }
+  }
+
+  @Test
+  void invalidKnownParametersDoNotChangeResourceOrSyncState() throws Exception {
+    String calendar = create("parameter-atomicity", "VEVENT");
+    UUID collection = datedCollection("parameter-atomicity");
+    for (String parameter : List.of("RSVP=MAYBE", "LANGUAGE=en_US", "ALARM-CN", "ALARM-RSVP")) {
+      String name =
+          parameter.contains("=") ? parameter.substring(0, parameter.indexOf('=')) : parameter;
+      String resource = calendar + name + ".ics";
+      String valid = event("parameter-" + name, "Preserved");
+      String invalid =
+          valid.replace(
+              "END:VEVENT",
+              parameter.startsWith("ALARM-")
+                  ? "BEGIN:VALARM\r\nACTION:EMAIL\r\nDESCRIPTION:Synthetic reminder\r\nSUMMARY:Alarm\r\nTRIGGER:-PT5M\r\nATTENDEE;"
+                      + (parameter.equals("ALARM-CN") ? "CN=Synthetic" : "RSVP=TRUE")
+                      + ":mailto:synthetic@example.invalid\r\nEND:VALARM\r\nEND:VEVENT"
+                  : "ATTENDEE;" + parameter + ":mailto:synthetic@example.invalid\r\nEND:VEVENT");
+      var empty = admissionHistoryState(collection);
+      var creation =
+          send("PUT", resource, invalid, "Content-Type", "text/calendar", "If-None-Match", "*");
+      assertThat(creation.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(creation), DavXml.CAL, "valid-calendar-data")).isNotNull();
+      assertThat(send("GET", resource, "").statusCode()).isEqualTo(404);
+      assertThat(admissionHistoryState(collection)).isEqualTo(empty);
+      assertThat(send("PUT", resource, valid, "If-None-Match", "*").statusCode()).isEqualTo(201);
+      var before = send("GET", resource, "");
+      String etag = before.headers().firstValue("ETag").orElseThrow();
+      String token = currentCollectionToken(calendar);
+      var state = admissionHistoryState(collection);
+      var replacement =
+          send("PUT", resource, invalid, "Content-Type", "text/calendar", "If-Match", etag);
+      assertThat(replacement.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(replacement), DavXml.CAL, "valid-calendar-data")).isNotNull();
+      var after = send("GET", resource, "");
+      assertThat(after.body()).isEqualTo(valid);
+      assertThat(after.headers().firstValue("ETag")).hasValue(etag);
+      assertThat(admissionHistoryState(collection)).isEqualTo(state);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+    }
   }
 
   @Test
@@ -980,6 +1288,392 @@ class DavHttpIT {
         .isEqualTo(404);
     assertThat(sendAs("REPORT", calendar, query(""), bobAuth, "Depth", "1").statusCode())
         .isEqualTo(403);
+  }
+
+  @Test
+  void mismatchedRecurrenceIdentityFailsBeforeWritingOrIndexing() throws Exception {
+    for (String type : List.of("VEVENT", "VTODO", "VJOURNAL")) {
+      String name = "recurrence-identity-" + type.toLowerCase(java.util.Locale.ROOT);
+      String calendar = create(name, type), href = calendar + "series.ics";
+      UUID collection = datedCollection(name);
+      String header = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack//QA//EN\r\n";
+      String entry = "BEGIN:" + type + "\r\nUID:series-id\r\nDTSTAMP:20261126T000000Z\r\n";
+      String end = "END:" + type + "\r\n";
+      String valid =
+          header
+              + entry
+              + "DTSTART;VALUE=DATE:20261126\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
+              + end
+              + entry
+              + "RECURRENCE-ID;VALUE=DATE:20261127\r\nDTSTART;VALUE=DATE:20261128\r\n"
+              + end
+              + "END:VCALENDAR\r\n";
+      String invalid =
+          valid.replace(
+              "RECURRENCE-ID;VALUE=DATE:20261127\r\nDTSTART;VALUE=DATE:20261128",
+              "RECURRENCE-ID:20261127T090000Z\r\nDTSTART:20261128T100000Z");
+      var empty = admissionHistoryState(collection);
+      String before = currentCollectionToken(calendar);
+      var rejected = send("PUT", href, invalid, "If-None-Match", "*");
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "valid-calendar-data")).isNotNull();
+      assertThat(send("GET", href, "").statusCode()).isEqualTo(404);
+      assertThat(admissionHistoryState(collection)).isEqualTo(empty);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(before);
+      var created = send("PUT", href, valid, "If-None-Match", "*");
+      assertThat(created.statusCode()).isEqualTo(201);
+      String etag = created.headers().firstValue("ETag").orElseThrow();
+      var state = admissionHistoryState(collection);
+      String token = currentCollectionToken(calendar);
+      assertThat(send("PUT", href, invalid, "If-Match", etag).statusCode()).isEqualTo(403);
+      var stored = send("GET", href, "");
+      assertThat(stored.statusCode()).isEqualTo(200);
+      assertThat(stored.body()).isEqualTo(valid);
+      assertThat(stored.headers().firstValue("ETag")).contains(etag);
+      assertThat(admissionHistoryState(collection)).isEqualTo(state);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+      var report =
+          send(
+              "REPORT",
+              calendar,
+              query(
+                  "<C:comp-filter name='"
+                      + type
+                      + "'><C:time-range start='20261128T000000Z' end='20261129T000000Z'/></C:comp-filter>"),
+              "Depth",
+              "1");
+      assertThat(report.statusCode()).isEqualTo(207);
+      assertThat(report.body()).contains("series.ics");
+    }
+  }
+
+  @Test
+  void journalResourcesUseConditionalWritesQuerySyncAndTransfers() throws Exception {
+    String journals = create("journals", "VJOURNAL"), archive = create("archive", "VJOURNAL");
+    String events = create("journal-control", "VEVENT");
+    String href = journals + "different-from-uid.ics";
+    String body =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack journal HTTP fixture//EN\r\n"
+            + "BEGIN:VJOURNAL\r\nUID:journal-uid\r\nDTSTAMP:20261125T060000Z\r\n"
+            + "DTSTART:20261125T090000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
+            + "DESCRIPTION;LANGUAGE=en:First\r\nDESCRIPTION;LANGUAGE=fr:Deux\r\n"
+            + "STATUS:FINAL\r\nX-TEST;X-PARAM=keep:unknown\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    var created = send("PUT", href, body, "If-None-Match", "*");
+    assertThat(created.statusCode()).isEqualTo(201);
+    String etag = created.headers().firstValue("ETag").orElseThrow();
+    assertThat(send("HEAD", href, "").headers().firstValue("ETag")).contains(etag);
+    assertThat(send("GET", href, "").body()).isEqualTo(body);
+    var found =
+        send(
+            "REPORT",
+            journals,
+            query(
+                "<C:comp-filter name='VJOURNAL'><C:time-range start='20261126T090000Z' end='20261126T090001Z'/>"
+                    + "<C:prop-filter name='DESCRIPTION'><C:param-filter name='LANGUAGE'>"
+                    + "<C:text-match>fr</C:text-match></C:param-filter>"
+                    + "<C:text-match>Deux</C:text-match></C:prop-filter></C:comp-filter>"),
+            "Depth",
+            "1");
+    assertThat(found.statusCode()).isEqualTo(207);
+    assertThat(found.body()).contains("different-from-uid.ics", "Deux");
+    var baseline = send("REPORT", journals, sync("", 100), "Depth", "0");
+    String token = text(baseline, DavXml.DAV, "sync-token");
+    assertThat(send("PUT", href, body, "If-Match", "\"stale\"").statusCode()).isEqualTo(412);
+    assertThat(
+            send("PUT", href, body.replace("STATUS:FINAL", "STATUS:FAILED"), "If-Match", etag)
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(send("PUT", journals + "uid-collision.ics", body, "If-None-Match", "*").statusCode())
+        .isEqualTo(403);
+    assertThat(sendAs("GET", href, "", bobAuth).statusCode()).isIn(403, 404);
+    String destinationPrefix = "https://calendar.example/team/dav";
+    assertThat(
+            send("MOVE", href, "", "Destination", destinationPrefix + events + "wrong.ics")
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(send("GET", href, "").body()).isEqualTo(body);
+    assertThat(
+            text(
+                send("REPORT", journals, sync(token, 100), "Depth", "0"), DavXml.DAV, "sync-token"))
+        .isEqualTo(token);
+    assertThat(
+            send("COPY", href, "", "Destination", destinationPrefix + archive + "copy.ics")
+                .statusCode())
+        .isEqualTo(201);
+    assertThat(send("GET", archive + "copy.ics", "").body()).isEqualTo(body);
+    String updated = body.replace("STATUS:FINAL", "STATUS:DRAFT");
+    var changed = send("PUT", href, updated, "If-Match", etag);
+    assertThat(changed.statusCode()).isEqualTo(204);
+    String newEtag = changed.headers().firstValue("ETag").orElseThrow();
+    assertThat(newEtag).isNotEqualTo(etag);
+    assertThat(send("DELETE", href, "", "If-Match", newEtag).statusCode()).isEqualTo(204);
+    var delta = send("REPORT", journals, sync(token, 100), "Depth", "0");
+    assertThat(delta.body()).contains("different-from-uid.ics", "404");
+    assertThat(text(delta, DavXml.DAV, "sync-token")).isNotEqualTo(token);
+  }
+
+  @Test
+  void detachedJournalReportsKeepIdentityAndMatchOriginalPositionWhenLimited() throws Exception {
+    String journals = create("detached-journals", "VJOURNAL");
+    String href = journals + "detached.ics";
+    String header =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack//Detached journal QA//EN\r\n";
+    String entry = "BEGIN:VJOURNAL\r\nUID:detached-report\r\nDTSTAMP:20261126T000000Z\r\n";
+    String body =
+        header
+            + entry
+            + "RECURRENCE-ID:20261127T090000Z\r\nDTSTART:20261127T110000Z\r\nDESCRIPTION:First\r\nEND:VJOURNAL\r\n"
+            + entry
+            + "RECURRENCE-ID:20261128T090000Z\r\nDTSTART:20261128T120000Z\r\nDESCRIPTION:Second\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    var created = send("PUT", href, body, "If-None-Match", "*");
+    assertThat(created.statusCode()).isEqualTo(201);
+    String etag = created.headers().firstValue("ETag").orElseThrow();
+    String expand =
+        "<C:calendar-data><C:expand start='20261127T000000Z' end='20261129T000000Z'/></C:calendar-data>";
+    String multiget =
+        "<C:calendar-multiget xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'><D:prop><C:calendar-data/></D:prop><D:href>https://calendar.example/team/dav"
+            + href
+            + "</D:href></C:calendar-multiget>";
+    var queried =
+        send(
+            "REPORT",
+            journals,
+            query("<C:comp-filter name='VJOURNAL'/>").replace("<C:calendar-data/>", expand),
+            "Depth",
+            "1");
+    var fetched = send("REPORT", journals, multiget.replace("<C:calendar-data/>", expand));
+    for (var response : List.of(queried, fetched)) {
+      assertThat(response.statusCode()).isEqualTo(207);
+      var lines = text(response, DavXml.CAL, "calendar-data").lines().toList();
+      assertThat(lines.stream().filter(line -> line.startsWith("RECURRENCE-ID:")))
+          .containsExactly("RECURRENCE-ID:20261127T090000Z", "RECURRENCE-ID:20261128T090000Z");
+      assertThat(lines.stream().filter(line -> line.startsWith("DTSTART:")))
+          .containsExactly("DTSTART:20261127T110000Z", "DTSTART:20261128T120000Z");
+      assertThat(lines).doesNotContain("DTEND:20261127T110000Z", "DTEND:20261128T120000Z");
+    }
+    for (String hour : List.of("09", "11")) {
+      String limit =
+          "<C:calendar-data><C:limit-recurrence-set start='20261127T"
+              + hour
+              + "0000Z' end='20261127T"
+              + hour
+              + "0001Z'/></C:calendar-data>";
+      var result = send("REPORT", journals, multiget.replace("<C:calendar-data/>", limit));
+      assertThat(result.statusCode()).isEqualTo(207);
+      assertThat(text(result, DavXml.CAL, "calendar-data"))
+          .contains("RECURRENCE-ID:20261127T090000Z", "DTSTART:20261127T110000Z")
+          .doesNotContain("RECURRENCE-ID:20261128T090000Z");
+    }
+    var after = send("GET", href, "");
+    assertThat(after.body()).isEqualTo(body);
+    assertThat(after.headers().firstValue("ETag")).contains(etag);
+  }
+
+  @Test
+  void detachedJournalReportNormalizesDatesAndEmbeddedZoneIdentities() throws Exception {
+    String journals = create("detached-journal-forms", "VJOURNAL");
+    String zone =
+        "BEGIN:VTIMEZONE\r\nTZID:Qualification/Fixed\r\nBEGIN:STANDARD\r\n"
+            + "DTSTART:19700101T000000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0200\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+    String expand =
+        "<C:calendar-data><C:expand start='20261127T000000Z' end='20261201T000000Z'/></C:calendar-data>";
+    record Form(
+        String name,
+        String parameters,
+        String first,
+        String moved,
+        String definition,
+        String expandedIdentity,
+        String expandedStart) {}
+    for (var form :
+        List.of(
+            new Form(
+                "date",
+                ";VALUE=DATE",
+                "20261127",
+                "20261129",
+                "",
+                "RECURRENCE-ID;VALUE=DATE:20261127",
+                "DTSTART;VALUE=DATE:20261129"),
+            new Form(
+                "zone",
+                ";TZID=Qualification/Fixed",
+                "20261127T090000",
+                "20261129T110000",
+                zone,
+                "RECURRENCE-ID:20261127T070000Z",
+                "DTSTART:20261129T090000Z"))) {
+      String href = journals + form.name() + ".ics";
+      String body =
+          "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack//Journal QA//EN\r\n"
+              + form.definition()
+              + "BEGIN:VJOURNAL\r\nUID:journal-"
+              + form.name()
+              + "\r\nDTSTAMP:20261126T000000Z\r\nRECURRENCE-ID"
+              + form.parameters()
+              + ":"
+              + form.first()
+              + "\r\nDTSTART"
+              + form.parameters()
+              + ":"
+              + form.moved()
+              + "\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+      assertThat(send("PUT", href, body, "If-None-Match", "*").statusCode()).isEqualTo(201);
+      String selector =
+          query(
+              "<C:comp-filter name='VJOURNAL'><C:prop-filter name='UID'>"
+                  + "<C:text-match>journal-"
+                  + form.name()
+                  + "</C:text-match></C:prop-filter></C:comp-filter>");
+      var expanded =
+          send("REPORT", journals, selector.replace("<C:calendar-data/>", expand), "Depth", "1");
+      assertThat(expanded.statusCode()).isEqualTo(207);
+      var lines = text(expanded, DavXml.CAL, "calendar-data").lines().toList();
+      assertThat(lines)
+          .contains(form.expandedIdentity(), form.expandedStart())
+          .doesNotContain("BEGIN:VTIMEZONE");
+      String limit =
+          "<C:calendar-data><C:limit-recurrence-set start='20261127T000000Z' end='20261128T000000Z'/></C:calendar-data>";
+      var limited =
+          send("REPORT", journals, selector.replace("<C:calendar-data/>", limit), "Depth", "1");
+      assertThat(limited.statusCode()).isEqualTo(207);
+      assertThat(text(limited, DavXml.CAL, "calendar-data").lines())
+          .contains("RECURRENCE-ID" + form.parameters() + ":" + form.first());
+      assertThat(send("GET", href, "").body()).isEqualTo(body);
+    }
+  }
+
+  @Test
+  void journalAclPreservesOwnerWriterReaderAndGroupViewsAcrossDowngrade() throws Exception {
+    String journals = create("journal-shared", "VJOURNAL");
+    String href = journals + "shared.ics";
+    String body =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BusyStack//Journal sharing QA//EN\r\n"
+            + "BEGIN:VJOURNAL\r\nUID:shared-journal\r\nDTSTAMP:20261126T000000Z\r\n"
+            + "CLASS:PRIVATE\r\nDESCRIPTION;LANGUAGE=en:Original\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    var created = send("PUT", href, body, "If-None-Match", "*");
+    assertThat(created.statusCode()).isEqualTo(201);
+    String firstEtag = created.headers().firstValue("ETag").orElseThrow();
+    UUID id =
+        jdbc.queryForObject(
+            "SELECT id FROM collections WHERE owner_id=? AND name='journal-shared'",
+            UUID.class,
+            alice);
+    UUID reader =
+        accounts.provision(
+            "journalreader", "Journal Reader", "journal reader private fixture password", false);
+    UUID groupMember =
+        accounts.provision(
+            "journalgroup",
+            "Journal Group Member",
+            "journal group private fixture password",
+            false);
+    UUID unrelated =
+        accounts.provision(
+            "journalunrelated",
+            "Journal Unrelated",
+            "journal unrelated private fixture password",
+            false);
+    String readerAuth =
+        basic(
+            "journalreader",
+            accounts
+                .issueDavCredential(reader, "reader fixture", Instant.now().plusSeconds(3600))
+                .secret());
+    String groupAuth =
+        basic(
+            "journalgroup",
+            accounts
+                .issueDavCredential(groupMember, "group fixture", Instant.now().plusSeconds(3600))
+                .secret());
+    String unrelatedAuth =
+        basic(
+            "journalunrelated",
+            accounts
+                .issueDavCredential(unrelated, "unrelated fixture", Instant.now().plusSeconds(3600))
+                .secret());
+    UUID group =
+        groupDirectory.create(
+            groupAdministrator(), "Journal access", java.util.Set.of("journalgroup"));
+    String read = "<D:privilege><D:read/></D:privilege>",
+        write = "<D:privilege><D:write/></D:privilege>";
+    String additionalReaders = aclGrant(reader, read) + aclGrant(group, read);
+    assertThat(
+            send("ACL", journals, aclBody(aclGrant(bob, read + write) + additionalReaders))
+                .statusCode())
+        .isEqualTo(200);
+    record Sharee(UUID principal, String credential) {}
+    for (var share :
+        List.of(
+            new Sharee(bob, bobAuth),
+            new Sharee(reader, readerAuth),
+            new Sharee(groupMember, groupAuth))) {
+      String address = "/calendars/" + share.principal() + "/" + id + "/";
+      var capability =
+          sendAs(
+              "PROPFIND",
+              address,
+              propRequest("<C:supported-calendar-component-set/><D:current-user-privilege-set/>"),
+              share.credential(),
+              "Depth",
+              "0");
+      assertThat(capability.statusCode()).isEqualTo(207);
+      assertThat(capability.body()).contains("VJOURNAL");
+      var visible = sendAs("GET", address + "shared.ics", "", share.credential());
+      assertThat(visible.statusCode()).isEqualTo(200);
+      // BusyStack applies ACL authorization and serves the authoritative bytes to readers.
+      assertThat(visible.body()).isEqualTo(body);
+      assertThat(visible.headers().firstValue("ETag")).hasValue(firstEtag);
+    }
+    String writerHref = "/calendars/" + bob + "/" + id + "/shared.ics";
+    assertThat(sendAs("GET", href, "", unrelatedAuth).statusCode()).isIn(403, 404);
+    String updated = body.replace("Original", "Writer revision");
+    var firstUpdate = sendAs("PUT", writerHref, updated, bobAuth, "If-Match", firstEtag);
+    assertThat(firstUpdate.statusCode()).isEqualTo(204);
+    String currentEtag = firstUpdate.headers().firstValue("ETag").orElseThrow();
+    assertThat(currentEtag).isNotEqualTo(firstEtag);
+    assertThat(send("GET", href, "").body()).isEqualTo(updated);
+    assertThat(send("ACL", journals, aclBody(aclGrant(bob, read) + additionalReaders)).statusCode())
+        .isEqualTo(200);
+    String token = currentCollectionToken(journals);
+    var history = admissionHistoryState(id);
+    String queued = updated.replace("Writer revision", "Offline edit");
+    assertThat(sendAs("PUT", writerHref, queued, bobAuth, "If-Match", currentEtag).statusCode())
+        .isEqualTo(403);
+    assertThat(
+            sendAs(
+                    "DELETE",
+                    "/calendars/" + reader + "/" + id + "/shared.ics",
+                    "",
+                    readerAuth,
+                    "If-Match",
+                    currentEtag)
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(
+            sendAs(
+                    "PUT",
+                    "/calendars/" + groupMember + "/" + id + "/shared.ics",
+                    queued,
+                    groupAuth,
+                    "If-Match",
+                    currentEtag)
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(currentCollectionToken(journals)).isEqualTo(token);
+    assertThat(admissionHistoryState(id)).isEqualTo(history);
+    assertThat(send("GET", href, "").body()).isEqualTo(updated);
+    assertThat(send("ACL", journals, aclBody(additionalReaders)).statusCode()).isEqualTo(200);
+    assertThat(sendAs("GET", writerHref, "", bobAuth).statusCode()).isIn(403, 404);
+    assertThat(
+            send("ACL", journals, aclBody(aclGrant(bob, read + write) + additionalReaders))
+                .statusCode())
+        .isEqualTo(200);
+    assertThat(sendAs("GET", writerHref, "", bobAuth).headers().firstValue("ETag"))
+        .hasValue(currentEtag);
+    assertThat(sendAs("PUT", writerHref, queued, bobAuth, "If-Match", currentEtag).statusCode())
+        .isEqualTo(204);
+    assertThat(send("GET", href, "").body()).isEqualTo(queued);
   }
 
   @Test

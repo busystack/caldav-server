@@ -4,6 +4,9 @@ Maintained tests and protocol fixtures live in `src/test`, `qualification/` and
 `investigation/`. Generated logs, screenshots and intermediate execution records
 belong in CI artifacts or the external project audit archive.
 
+- [This release's client qualification](releases/@VERSION@/verification.json)
+  identifies the exact executable and runtime inputs for the Thunderbird and GNOME
+  editor profiles.
 - [v0.1.0 qualification](releases/0.1.0/README.md) records the qualified executable,
   runtime inputs, real-client scope, results and successful CI references.
 - [v0.0.1 summary](releases/0.0.1/summary.json) preserves historical identity and
@@ -11,6 +14,15 @@ belong in CI artifacts or the external project audit archive.
 - Each published release's `release-manifest.json` identifies its exact source,
   successful verification run/attempt, JAR checksum, registry manifest digest and
   deployment archive checksum. Local Docker IDs are not registry digests.
+
+## Corrective engineering receipts
+
+Local v0.2.0 corrective receipts live under `.qualification-runs/`, with a final
+`corrective-final-report.json` identifying the exact corrective commit, preserved
+qualification-file hashes, runtime artifact hashes, commands, counts and remaining
+gates. Generated evidence is not a release manifest. Consult
+[portability qualification](../portability/README.md) for the additional storage
+and HTTP regressions. Historical passing records do not qualify changed source.
 
 ## Historical records
 

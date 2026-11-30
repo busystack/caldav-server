@@ -2,7 +2,9 @@ package org.busystack.caldav.calendar.recurrence;
 
 import java.time.*;
 import java.time.temporal.*;
+import java.util.Locale;
 import net.fortuna.ical4j.model.Component;
+import net.fortuna.ical4j.model.Period;
 import net.fortuna.ical4j.model.Property;
 import net.fortuna.ical4j.model.property.DateProperty;
 import org.busystack.caldav.calendar.CalendarContent;
@@ -67,7 +69,7 @@ public final class TemporalSupport {
 
   @SuppressWarnings("deprecation")
   public static CalendarDuration duration(String rawValue) {
-    var value = new net.fortuna.ical4j.model.Dur(rawValue);
+    var value = new net.fortuna.ical4j.model.Dur(rawValue.toUpperCase(Locale.ROOT));
     long days = Math.addExact(Math.multiplyExact((long) value.getWeeks(), 7), value.getDays());
     Duration clock =
         Duration.ofHours(value.getHours())
@@ -75,6 +77,13 @@ public final class TemporalSupport {
             .plusSeconds(value.getSeconds());
     return new CalendarDuration(
         value.isNegative() ? -days : days, value.isNegative() ? clock.negated() : clock);
+  }
+
+  static Temporal periodEnd(Period<?> period, String rawPeriod, Temporal start, ZoneId zone) {
+    String end = rawPeriod.substring(rawPeriod.indexOf('/') + 1);
+    char initial = end.charAt(0);
+    // Explicit date-times start with a year. Durations retain their lexical units.
+    return initial >= '0' && initial <= '9' ? period.getEnd() : duration(end).addTo(start, zone);
   }
 
   public static Temporal exactEnd(Temporal seed, Temporal end, Temporal occurrence, ZoneId zone) {

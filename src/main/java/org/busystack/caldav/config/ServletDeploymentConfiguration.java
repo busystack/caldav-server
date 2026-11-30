@@ -13,11 +13,13 @@ import org.springframework.core.env.Environment;
 public class ServletDeploymentConfiguration {
   @Bean
   org.springframework.boot.web.servlet.FilterRegistrationBean<RequestDiagnosticsFilter>
-      requestDiagnostics() {
+      requestDiagnostics(OperationalProblems problems) {
     var registration =
         new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
-            new RequestDiagnosticsFilter());
+            new RequestDiagnosticsFilter(problems));
     registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 1);
+    registration.setDispatcherTypes(
+        jakarta.servlet.DispatcherType.REQUEST, jakarta.servlet.DispatcherType.ERROR);
     return registration;
   }
 
@@ -29,6 +31,26 @@ public class ServletDeploymentConfiguration {
             new CanonicalOriginFilter(deployment.publicBaseUrl()));
     registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
     return registration;
+  }
+
+  @Bean
+  org.springframework.boot.web.servlet.FilterRegistrationBean<PortabilityWorkFilter>
+      portabilityWork(org.busystack.caldav.management.PortabilityStorage storage) {
+    var registration =
+        new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
+            new PortabilityWorkFilter(storage));
+    registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 2);
+    return registration;
+  }
+
+  @Bean
+  jakarta.servlet.MultipartConfigElement multipartConfig(
+      org.busystack.caldav.management.PortabilityStorage storage) throws java.io.IOException {
+    return new jakarta.servlet.MultipartConfigElement(
+        storage.multipartDirectory().toString(),
+        org.busystack.caldav.management.PortabilityStorage.FILE_BYTES,
+        org.busystack.caldav.management.PortabilityStorage.UPLOAD_BYTES,
+        0);
   }
 
   @Bean

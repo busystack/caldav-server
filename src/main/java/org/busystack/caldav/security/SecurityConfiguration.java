@@ -145,6 +145,11 @@ public class SecurityConfiguration {
       org.busystack.caldav.security.passkey.CeremonyStore ceremonies,
       org.busystack.caldav.security.session.SessionSecurity sessions,
       org.busystack.caldav.security.throttle.LoginThrottleService throttle,
+      AuthenticationJourney journey,
+      BrowserFlowStore flows,
+      org.busystack.caldav.security.oidc.OidcConfiguration oidc,
+      org.busystack.caldav.security.session.BrowserSession browserSessions,
+      org.busystack.caldav.account.InitializationService initialization,
       org.springframework.beans.factory.ObjectProvider<
               org.busystack.caldav.security.oidc.OidcLoginSupport>
           upstreamUsers,
@@ -154,10 +159,14 @@ public class SecurityConfiguration {
       throws Exception {
     http.authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(
+                auth.requestMatchers(org.springframework.http.HttpMethod.GET, "/help/setup")
+                    .permitAll()
+                    .requestMatchers(
                         "/.well-known/caldav",
                         "/assets/**",
                         "/login",
+                        "/setup",
+                        "/setup/administrator",
                         "/login/webauthn",
                         "/oauth2/authorization/**",
                         "/login/oauth2/code/**",
@@ -171,7 +180,16 @@ public class SecurityConfiguration {
                     .hasRole("ADMIN")
                     .anyRequest()
                     .authenticated())
-        .formLogin(login -> login.loginPage("/login").permitAll())
+        .requestCache(cache -> cache.disable())
+        .exceptionHandling(
+            exceptions -> exceptions.authenticationEntryPoint(journey::loginRequired))
+        .formLogin(
+            login ->
+                login
+                    .loginPage("/login")
+                    .successHandler(journey::primarySuccess)
+                    .failureHandler(journey::primaryFailure)
+                    .permitAll())
         // This endpoint only returns a configured 308; it has no cookie-authenticated mutation.
         .csrf(csrf -> csrf.ignoringRequestMatchers("/.well-known/caldav"))
         .logout(logout -> logout.invalidateHttpSession(true).deleteCookies("JSESSIONID"))
@@ -183,6 +201,9 @@ public class SecurityConfiguration {
                         csp.policyDirectives(
                             "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")));
     http.addFilterBefore(
+        new org.busystack.caldav.account.InitializationGateFilter(initialization),
+        org.springframework.security.web.authentication.logout.LogoutFilter.class);
+    http.addFilterBefore(
         new ActiveAccountFilter(accounts),
         org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class);
     http.addFilterAfter(
@@ -191,15 +212,17 @@ public class SecurityConfiguration {
     http.addFilterBefore(
         new org.busystack.caldav.security.throttle.LoginThrottleFilter(throttle),
         org.springframework.security.web.authentication.logout.LogoutFilter.class);
+    http.addFilterAfter(
+        new BrowserAccessFilter(browserSessions, journey),
+        org.springframework.security.web.access.intercept.AuthorizationFilter.class);
     http.setSharedObject(
         UserDetailsService.class,
         org.busystack.caldav.security.oidc.OidcConfiguration.passkeyUsers(accounts));
     org.busystack.caldav.security.passkey.PasskeyConfiguration.configure(
-        http, deployment, passkeyUsers, ceremonies);
+        http, deployment, passkeyUsers, ceremonies, journey, browserSessions);
     var upstream = upstreamUsers.getIfAvailable();
     if (upstream != null)
-      org.busystack.caldav.security.oidc.OidcConfiguration.configure(
-          http, upstreamRegistrations.getObject(), upstream);
+      oidc.configure(http, upstreamRegistrations.getObject(), upstream, flows, journey);
     return http.build();
   }
 }

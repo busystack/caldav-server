@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.busystack.caldav.account.AccountService;
+import org.busystack.caldav.security.IssuanceIntents;
 import org.busystack.caldav.security.RecentAuthentication;
 import org.busystack.caldav.storage.CalendarStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,7 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagementService {
   public record Credential(
-      UUID id, String label, Instant created, Instant expires, boolean revoked) {}
+      UUID id, String label, Instant created, Instant expires, boolean revoked) {
+    public String status() {
+      return revoked ? "Revoked" : expires.isAfter(Instant.now()) ? "Active" : "Expired";
+    }
+  }
 
   public record UserView(
       UUID id, String username, String displayName, boolean administrator, boolean enabled) {}
@@ -36,7 +41,11 @@ public class ManagementService {
     }
   }
 
+  public record CredentialResult(AccountService.IssuedCredential secret, UUID credentialId) {}
+
   private final AccountService accounts;
+  private final IssuanceIntents intents;
+  private final org.busystack.caldav.security.audit.SecurityAudit audit;
   private final CalendarStore calendars;
   private final JdbcTemplate jdbc;
   private final org.busystack.caldav.security.session.SessionSecurity sessions;
@@ -45,11 +54,15 @@ public class ManagementService {
       AccountService accounts,
       CalendarStore calendars,
       JdbcTemplate jdbc,
-      org.busystack.caldav.security.session.SessionSecurity sessions) {
+      org.busystack.caldav.security.session.SessionSecurity sessions,
+      IssuanceIntents intents,
+      org.busystack.caldav.security.audit.SecurityAudit audit) {
     this.accounts = accounts;
     this.calendars = calendars;
     this.jdbc = jdbc;
     this.sessions = sessions;
+    this.intents = intents;
+    this.audit = audit;
   }
 
   public UserView current(Authentication auth) {
@@ -58,6 +71,32 @@ public class ManagementService {
 
   public boolean externallyManaged(Authentication auth) {
     return accounts.isExternallyManaged(requireAccount(auth).id());
+  }
+
+  public boolean hasPasskeys(Authentication auth) {
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM user_credentials c JOIN user_entities u ON u.id=c.user_entity_user_id JOIN accounts a ON a.id=u.account_id WHERE a.username=?)",
+            Boolean.class,
+            auth.getName()));
+  }
+
+  public boolean administratorWelcome(Authentication auth) {
+    var account = requireAccount(auth);
+    return account.administrator()
+        && Boolean.TRUE.equals(
+            jdbc.queryForObject(
+                "SELECT initial_administrator=? AND welcome_completed_at IS NULL FROM installation_state WHERE id=1",
+                Boolean.class,
+                account.id()));
+  }
+
+  @Transactional
+  public void completeWelcome(Authentication auth) {
+    var account = requireAccount(auth);
+    jdbc.update(
+        "UPDATE installation_state SET welcome_completed_at=now() WHERE initial_administrator=? AND welcome_completed_at IS NULL",
+        account.id());
   }
 
   public List<CalendarStore.Collection> collections(Authentication auth) {
@@ -97,6 +136,25 @@ public class ManagementService {
         actor);
   }
 
+  public Credential credential(Authentication auth, UUID id) {
+    var rows =
+        jdbc.query(
+            "SELECT label,created_at,expires_at,revoked_at FROM dav_credentials WHERE id=? AND account_id=?",
+            (rs, row) ->
+                new Credential(
+                    id,
+                    rs.getString(1),
+                    rs.getTimestamp(2).toInstant(),
+                    rs.getTimestamp(3).toInstant(),
+                    rs.getTimestamp(4) != null),
+            id,
+            requireAccount(auth).id());
+    if (rows.isEmpty())
+      throw new org.busystack.caldav.storage.StoreException(
+          org.busystack.caldav.storage.StoreException.Kind.NOT_FOUND);
+    return rows.getFirst();
+  }
+
   public List<UserView> users(Authentication auth) {
     requireAdministrator(auth);
     return jdbc.query(
@@ -112,29 +170,84 @@ public class ManagementService {
 
   @Transactional
   public void provision(Authentication auth, String username, String displayName, String password) {
+    RecentAuthentication.requireMfa(auth);
     requireAdministrator(auth);
     accounts.provision(username, displayName, password, false);
   }
 
   @Transactional
-  public void disable(Authentication auth, UUID id) {
+  public UUID disable(Authentication auth, UUID id) {
+    RecentAuthentication.requireMfa(auth);
+    // Lock in the same order in either direction; check the live actor after acquiring locks.
+    var locked =
+        jdbc.queryForList(
+            "SELECT id FROM accounts WHERE (administrator AND enabled) OR id=? ORDER BY id FOR UPDATE",
+            UUID.class,
+            id);
     requireAdministrator(auth);
+    UUID actor = sessions.assertForReset(auth).id();
+    if (actor.equals(id))
+      throw new AccessDeniedException("You cannot disable your own administrator account.");
+    if (!locked.contains(id))
+      throw new org.busystack.caldav.storage.StoreException(
+          org.busystack.caldav.storage.StoreException.Kind.NOT_FOUND);
+    var target = accounts.find(id);
+    if (!target.enabled())
+      throw new org.busystack.caldav.storage.StoreException(
+          org.busystack.caldav.storage.StoreException.Kind.PRECONDITION);
+    if (target.administrator() && locked.size() <= 1)
+      throw new AccessDeniedException("At least one enabled administrator must remain.");
     accounts.disable(id);
+    return actor;
   }
 
   @Transactional
   public AccountService.IssuedCredential issue(Authentication auth, String label, int days) {
     RecentAuthentication.requireMfa(auth);
     if (days < 1 || days > 365)
-      throw new IllegalArgumentException("Expiry must be between 1 and 365 days");
-    return accounts.issueDavCredential(
-        requireAccount(auth).id(), label, Instant.now().plusSeconds(days * 86400L));
+      throw FormValidation.field("days", "Choose an expiration of 1–365 days.");
+    UUID actor = requireAccount(auth).id();
+    if (label == null
+        || label.isBlank()
+        || label.length() > 100
+        || !org.busystack.caldav.xml.XmlCharacters.valid(label)
+        || label.codePoints().anyMatch(Character::isISOControl))
+      throw FormValidation.field(
+          "label", "Use a credential label of 1–100 characters without control characters.");
+    return accounts.issueDavCredential(actor, label, Instant.now().plusSeconds(days * 86400L));
+  }
+
+  @Transactional
+  public CredentialResult issue(
+      Authentication auth, String label, int days, UUID intent, String context) {
+    RecentAuthentication.requireMfa(auth);
+    var account = sessions.assertForReset(auth);
+    var claim =
+        intents.claim(account, intent, IssuanceIntents.Purpose.APPLICATION_PASSWORD, context);
+    if (claim.consumed()) return new CredentialResult(null, claim.result());
+    var issued = issue(auth, label, days);
+    audit.record(
+        account.id(),
+        org.busystack.caldav.security.audit.SecurityAudit.Action.APPLICATION_PASSWORD_ISSUED,
+        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        null);
+    intents.consume(claim, issued.id());
+    return new CredentialResult(issued, issued.id());
   }
 
   @Transactional
   public void revoke(Authentication auth, UUID credential) {
     RecentAuthentication.requireMfa(auth);
-    accounts.revokeDav(requireAccount(auth).id(), credential);
+    UUID actor = requireAccount(auth).id();
+    if (!Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM dav_credentials WHERE id=? AND account_id=?)",
+            Boolean.class,
+            credential,
+            actor)))
+      throw new org.busystack.caldav.storage.StoreException(
+          org.busystack.caldav.storage.StoreException.Kind.NOT_FOUND);
+    accounts.revokeDav(actor, credential);
   }
 
   @Transactional
@@ -149,10 +262,11 @@ public class ManagementService {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     RecentAuthentication.requireMfa(auth);
     if (!java.util.Set.of("READ", "WRITE", "REVOKE").contains(permission))
-      throw new IllegalArgumentException("Invalid sharing permission");
+      throw FormValidation.field(
+          "permission", "Choose read-only, read and write, or remove the grant.");
     var member = accounts.find(username);
     if (member == null || (!member.enabled() && !"REVOKE".equals(permission)))
-      throw new IllegalArgumentException("Unknown active account");
+      throw FormValidation.field("username", "Enter the exact username of an active account.");
     calendars.share(
         requireAccount(auth).id(),
         collection,
@@ -170,8 +284,7 @@ public class ManagementService {
     return account;
   }
 
-  private void requireAdministrator(Authentication auth) {
-    RecentAuthentication.requireMfa(auth);
+  public void requireAdministrator(Authentication auth) {
     if (!requireAccount(auth).administrator())
       throw new AccessDeniedException("Administrator required");
   }

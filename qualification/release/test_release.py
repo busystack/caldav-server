@@ -1,4 +1,5 @@
 """Isolated multi-version release and source/controller provenance regressions."""
+import argparse
 import copy
 from contextlib import contextmanager, ExitStack
 import hashlib
@@ -34,6 +35,8 @@ candidate = load('release-candidate')
 bundle = load('release-bundle')
 builder = load('build-image')
 integrity = load('verify-dependency-integrity')
+installation = load('verify-installation-bundle')
+operations = load('verify-operations')
 SHA = 'a' * 40
 VERSIONS = ('0.1.0', '0.2.0', '1.0.0')
 CLIENTS = ('thunderbird-system-vancouver', 'thunderbird-explicit-vancouver', 'thunderbird-explicit-berlin', 'gnome-vancouver')
@@ -74,7 +77,7 @@ def fixture(version='0.1.0'):
         root.mkdir()
         git(root, 'init', '--quiet', '--initial-branch=main')
         paths = ['pom.xml', 'Dockerfile', 'compose.yaml', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES',
-                 'scripts/init-db.sh', 'scripts/backup.sh', 'scripts/restore.sh', *bundle.OPERATOR_DOCUMENTS]
+                 'scripts/init-db.sh', 'scripts/backup.sh', 'scripts/restore.sh', 'scripts/initialize.sh', *bundle.OPERATOR_DOCUMENTS, *bundle.SCREENSHOTS]
         for base in ('deployment', 'licenses', 'src/main/resources/META-INF/licenses'):
             paths.extend(str(p.relative_to(ROOT)) for p in (ROOT / base).rglob('*') if p.is_file())
         for name in paths:
@@ -290,9 +293,52 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     self.assertIn(versions.jar_name(version), installation)
                     self.assertIn(versions.deployment_name(version), installation)
                     self.assertNotIn('@VERSION@', installation)
+                    operations = archive.extractfile(prefix + 'docs/operations.md').read().decode()
+                    self.assertIn('proxy_pass http://127.0.0.1:8080;', operations)
+                    self.assertNotIn('127.' + version + ':8080', operations)
                     self.assertIn(prefix + versions.receipt_path(version), archive.getnames())
                     self.assertFalse(any('website-handoff' in n or 'docs/development/' in n for n in archive.getnames()))
                 self.assertEqual(manifest['container']['localTestedImageId'], record['imageId'])
+
+    def test_installation_verifier_accepts_generated_bundle(self):
+        with fixture('0.2.0') as (directory, root, source, _):
+            assets = directory / 'assets'
+            manifest = bundle.build(source, 'sha256:' + '1' * 64, assets)
+            image = manifest['container']['image']
+            receipt = directory / 'installation.json'
+            with tarfile.open(assets / manifest['deployment']['name']) as archive:
+                self.assertIn('caldav-server-0.2.0-deploy/pom.xml', archive.getnames())
+            image_metadata = json.dumps([{'Architecture': 'amd64', 'Os': 'linux', 'Config': {'Labels': {
+                'org.opencontainers.image.version': manifest['version'],
+                'org.opencontainers.image.revision': manifest['sourceCommit'],
+            }}}]).encode()
+            with (
+                patch.object(sys, 'argv', ['verify-installation-bundle.py', '--assets', str(assets),
+                                           '--output', str(receipt)]),
+                patch.object(installation.subprocess, 'run'),
+                patch.object(installation.subprocess, 'check_output',
+                             side_effect=[image_metadata, manifest['jar']['sha256'] + '  application.jar']),
+                patch.object(installation, 'load', return_value=operations),
+                patch.object(operations, 'ROOT', root),
+                patch.object(operations, 'verify') as verify,
+                patch.object(installation, 'https_bundle_smoke'),
+                patch.object(installation, 'jar_smoke', return_value={'status': 'passed'}),
+            ):
+                installation.main()
+            self.assertEqual([(args.image, profile) for (args, profile), _ in verify.call_args_list],
+                             [(image, None), (image, '9')])
+            self.assertEqual(json.loads(receipt.read_text())['status'], 'passed')
+
+    def test_operations_accepts_image_only_options_for_both_profiles(self):
+        for profile in (None, '9'):
+            with (
+                self.subTest(profile=profile),
+                patch.object(operations, 'development_environment',
+                             side_effect=RuntimeError('Reached operations setup')) as setup,
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'Reached operations setup'):
+                    operations.verify(argparse.Namespace(image='test-image'), profile)
+                setup.assert_called_once_with('test-image')
 
     def test_snapshot_changes_and_missing_source_inputs_reject(self):
         with fixture() as (directory, root, source, record):
@@ -424,7 +470,7 @@ class VersionAndProvenanceTest(unittest.TestCase):
             git(root, 'add', '.')
             git(root, 'commit', '--quiet', '-m', 'Later trusted controller')
             controller = git(root, 'rev-parse', 'HEAD')
-            state = {'tag': False, 'image': False, 'release': None, 'interrupted': False}
+            state = {'tag': False, 'image': False, 'release': None, 'interrupted': False, 'draft_visible': False}
             run = {'repository': {'full_name': publish.REPO}, 'head_repository': {'full_name': publish.REPO},
                 'head_sha': record['sourceCommit'], 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
                 'event': 'push', 'name': 'verify', 'path': '.github/workflows/ci.yml', 'id': 123, 'run_attempt': 2}
@@ -440,7 +486,14 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     self.assertEqual(fields, {'ref': 'refs/tags/' + versions.tag(record['version']), 'sha': record['sourceCommit']})
                     state['tag'] = True
                     return {}
-                if '/releases?per_page=' in path: return [state['release']] if state['release'] else []
+                if '/releases?per_page=' in path: return [state['release']] if state['release'] and state['draft_visible'] else []
+                if path.endswith('/releases') and method == 'POST':
+                    self.assertEqual(fields, {'tag_name': 'v0.1.0', 'target_commitish': record['sourceCommit'],
+                        'name': 'BusyStack CalDAV Server 0.1.0', 'body': notes.read_text(), 'draft': True,
+                        'prerelease': False, 'generate_release_notes': False})
+                    state['release'] = {'id': 77, 'tag_name': 'v0.1.0', 'draft': True, 'prerelease': False, 'assets': [],
+                        'body': notes.read_text(), 'html_url': 'https://example.invalid/release'}
+                    return state['release']
                 if path.endswith('/releases/77'): return state['release']
                 self.fail('Unexpected API operation: ' + path)
             def download(run_id, name, destination):
@@ -451,24 +504,22 @@ class VersionAndProvenanceTest(unittest.TestCase):
             def command(*args):
                 if args[:3] == ('docker', 'image', 'inspect'): return json.dumps([config])
                 if args[:2] == ('docker', 'run'): return record['files'][versions.jar_name(record['version'])] + '  application.jar'
-                if args[:3] == ('gh', 'release', 'verify'): return '{}'
                 return real_command(*args)
             real_run = subprocess.run
             def execute(command, *args, **kwargs):
                 if command[0] == 'git': return real_run(command, *args, **kwargs)
                 self.assertNotIn(command[:2], (['docker', 'push'], ['docker', 'tag']))
-                if command[:3] == ['gh', 'release', 'create']:
-                    self.assertEqual(command[3], 'v0.1.0')
-                    state['release'] = {'id': 77, 'tag_name': 'v0.1.0', 'draft': True, 'assets': [],
-                        'body': notes.read_text(), 'html_url': 'https://example.invalid/release'}
                 if command[:3] == ['gh', 'release', 'upload']:
                     asset = Path(command[4])
                     if len(state['release']['assets']) == 1 and not state['interrupted']:
                         state['interrupted'] = True
+                        state['draft_visible'] = True
                         raise subprocess.CalledProcessError(1, command)
                     state['release']['assets'].append({'name': asset.name, 'digest': 'sha256:' + candidate.sha256(asset)})
                 if command[:3] == ['gh', 'release', 'edit']:
                     state['release'].update(draft=False, immutable=True)
+                if command[:3] == ['gh', 'release', 'verify']:
+                    return subprocess.CompletedProcess(command, 0, stdout='{}', stderr='')
                 return subprocess.CompletedProcess(command, 0)
             environment = {'GITHUB_REPOSITORY': publish.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': controller}
             def promote(staged_digest, version):
@@ -498,6 +549,32 @@ class PublicationGateTest(unittest.TestCase):
 
     def test_correct_run_passes(self):
         publish.verification(self.run, self.jobs, SHA)
+
+    def test_api_preserves_release_boolean_fields(self):
+        response = subprocess.CompletedProcess([], 0, stdout='{}', stderr='')
+        with patch.object(publish.subprocess, 'run', return_value=response) as run:
+            self.assertEqual(publish.api('repos/example/releases', method='POST', fields={
+                'body': 'qualified notes', 'draft': True, 'prerelease': False,
+                'generate_release_notes': False}), {})
+        self.assertEqual(run.call_args.args[0], [
+            'gh', 'api', '--method', 'POST', 'repos/example/releases',
+            '-f', 'body=qualified notes', '-F', 'draft=true', '-F', 'prerelease=false',
+            '-F', 'generate_release_notes=false'])
+
+    def test_release_attestation_waits_only_for_github_visibility_race(self):
+        missing = subprocess.CompletedProcess([], 1, stdout='', stderr='no attestations for tag v0.2.0 (sha1:example)')
+        verified = subprocess.CompletedProcess([], 0, stdout='{"verified": true}', stderr='')
+        with patch.object(publish.subprocess, 'run', side_effect=[missing, verified]) as run, patch.object(publish.time, 'sleep') as sleep:
+            self.assertEqual(publish.verify_release_attestation('v0.2.0'), {'verified': True})
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(publish.ATTESTATION_RETRY_SECONDS)
+
+    def test_release_attestation_rejects_nontransient_cli_failure(self):
+        failed = subprocess.CompletedProcess([], 1, stdout='', stderr='authentication failed')
+        with patch.object(publish.subprocess, 'run', return_value=failed) as run, patch.object(publish.time, 'sleep') as sleep, self.assertRaisesRegex(RuntimeError, 'authentication failed'):
+            publish.verify_release_attestation('v0.2.0')
+        run.assert_called_once()
+        sleep.assert_not_called()
 
     def test_release_lookup_finds_drafts_and_handles_pagination(self):
         draft = {'id': 123, 'tag_name': 'v0.2.0', 'draft': True, 'assets': []}
@@ -601,6 +678,48 @@ class PublicationGateTest(unittest.TestCase):
                 archive.writestr('BOOT-INF/classes/renamed/Ical4jZoneRulesBuilder.class', b'stale')
             with self.assertRaises(AssertionError):
                 integrity.inspect(jar, lock)
+
+
+class GuideIntegrityTest(unittest.TestCase):
+    def test_supporting_document_links_require_their_packaged_targets(self):
+        files = {'docs/operations.md': b'[Security](account-security.md)',
+                 'docs/account-security.md': b'Security instructions'}
+        bundle.validate_document_links(files)
+        files.pop('docs/account-security.md')
+        with self.assertRaisesRegex(AssertionError, 'Broken deployment document reference'):
+            bundle.validate_document_links(files)
+
+    def test_heading_anchors_match_document_headings_and_reject_missing_anchors(self):
+        files = {
+            'docs/start.md': b'[Relative](help.md#using-a-passkey) [Local](#use-a-password)\n## Use a password',
+            'docs/help.md': '## Using a passkey\n## Using a passkey\n## Setup & recovery'.encode(),
+        }
+        self.assertIn('using-a-passkey-1', bundle.heading_anchors(files['docs/help.md'].decode()))
+        bundle.validate_document_links(files)
+        files['docs/start.md'] += b'\n[Broken](help.md#gone)'
+        with self.assertRaisesRegex(AssertionError, 'Broken deployment document heading anchor'):
+            bundle.validate_document_links(files)
+
+    def test_missing_guide_missing_screenshot_and_broken_link_fail_validation(self):
+        files = {str(p.relative_to(ROOT)): p.read_bytes()
+                 for base in ('docs', 'deployment') for p in (ROOT / base).rglob('*') if p.is_file()}
+        version = versions.resolve(ROOT)
+        files['docs/GETTING_STARTED.md'] = files['docs/GETTING_STARTED.md'].replace(b'@VERSION@', version.encode())
+        receipt = versions.receipt_path(version)
+        files[receipt] = (ROOT / receipt).read_bytes()
+        bundle.validate_guide(files)
+        without_guide = files.copy()
+        without_guide.pop('docs/GETTING_STARTED.md')
+        with self.assertRaises(KeyError):
+            bundle.validate_guide(without_guide)
+        without_image = files.copy()
+        without_image.pop(bundle.SCREENSHOTS[0])
+        with self.assertRaisesRegex(AssertionError, 'Missing guide screenshot'):
+            bundle.validate_guide(without_image)
+        broken = files.copy()
+        broken['docs/GETTING_STARTED.md'] += b'\n[Missing supporting document](missing-guide.md)\n'
+        with self.assertRaisesRegex(AssertionError, 'Broken guide reference'):
+            bundle.validate_guide(broken)
 
 
 if __name__ == '__main__':

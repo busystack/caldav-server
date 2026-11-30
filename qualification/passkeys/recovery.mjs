@@ -1,3 +1,5 @@
+import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
+import {openCollection,provisionAccount,grantDirect,revokeDirect} from './portal-helpers.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
@@ -13,30 +15,17 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   const prefix = new URL(base).pathname.replace(/\/$/, '');
   const federated = process.env.BUSYSTACK_BROWSER_OIDC === 'true';
   await page.goto(base + '/');
-  const collection = await page.locator('li').filter({has: page.getByText(collectionName, {exact: true})}).locator('code').innerText();
+  const collection = await openCollection(page,base,collectionName);
   const readerUsername = 'restorereader';
   const writerUsername = 'restorewriter';
   for (const member of [readerUsername, writerUsername]) {
-    await administratorPage.goto(base + '/admin');
-    const provision = administratorPage.locator(`form[action="${prefix}/admin/accounts"]`);
     const initialPassword = randomBytes(32).toString('base64url');
     privateValues.push(initialPassword);
-    await provision.locator('input[name=username]').fill(member);
-    await provision.locator('input[name=displayName]').fill('Restore ' + member);
-    await provision.locator('input[name=password]').fill(initialPassword);
-    await Promise.all([administratorPage.waitForURL(base + '/admin'),
-      provision.getByRole('button', {name: 'Create account', exact: true}).click()]);
-    await administratorPage.getByText(member, {exact: true}).waitFor();
+    await provisionAccount(administratorPage,base,member,'Restore '+member,initialPassword);
   }
-  await page.goto(base + '/');
   for (const [member, permission] of [[readerUsername, 'READ'], [writerUsername, 'WRITE']]) {
-    const share = page.locator(`form[action="${prefix}/shares"]`).filter({has: page.locator('select[name=collection]')});
-    await share.locator('select[name=collection]').selectOption(collection);
-    await share.locator('input[name=username]').fill(member);
-    await share.locator('select[name=permission]').selectOption(permission);
-    await Promise.all([page.waitForURL(base + '/'), share.getByRole('button', {name: 'Save access', exact: true}).click()]);
-    const row = page.locator('tbody tr').filter({has: page.getByText(member, {exact: true})});
-    await row.getByRole('button', {name: 'Remove individual access', exact: true}).waitFor();
+    const row=await grantDirect(page,base,collection,member,permission);
+    await row.getByRole('button',{name:'Save direct grant',exact:true}).waitFor();
   }
   const credential = await issueDavCredential(page, base, privateValues, 'Recovery snapshot device', username);
   const grant = await qualifyOAuth(page, base, privateValues, administratorPage,
@@ -73,18 +62,20 @@ export async function qualifyRestoration({page, base, privateValues, administrat
     await page.locator('input[name=username]').fill(username);
     await page.locator('input[name=password]').fill(primaryPassword);
     await Promise.all([page.waitForURL(url => accountLocation(url, base)),
-      page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+      page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
   }
   await page.goto(base + '/login');
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify passkey', exact: true}).click()]);
+  await verifyPasskey(page,base);
   assert.notEqual((await page.context().cookies()).find(value => value.name === 'JSESSIONID')?.value, oldCookie);
   console.log('HTTPS_RECOVERY_RECENT_PRIMARY_AND_WEBAUTHN_REAUTHENTICATION_PASSED');
-  await page.goto(base + '/');
-  const device = page.locator('li').filter({hasText: 'Recovery snapshot device'});
-  await Promise.all([page.waitForURL(base + '/'), device.getByRole('button', {name: 'Revoke', exact: true}).click()]);
+  await page.goto(base + '/security/credentials');
+  const device = page.locator('tbody tr').filter({hasText: 'Recovery snapshot device'});
+  await device.getByRole('link', {name: 'Revoke', exact: true}).click();
+  await Promise.all([page.waitForURL(base + '/security/credentials'), page.getByRole('button', {name: 'Revoke application password', exact: true}).click()]);
   await page.goto(base + '/oauth-grants');
   const authorization = page.locator('tbody tr').filter({hasText: grant.clientId});
-  await Promise.all([page.waitForURL(base + '/oauth-grants'), authorization.getByRole('button', {name: 'Revoke access', exact: true}).click()]);
+  await authorization.getByRole('link', {name: 'Revoke access', exact: true}).click();
+  await Promise.all([page.waitForURL(base + '/oauth-grants'), page.getByRole('button', {name: 'Revoke app access', exact: true}).click()]);
   assert.equal((await call(base, '/dav/missing', {headers: {Authorization: 'Basic ' + credential.encoded}})).status, 401);
   assert.equal((await call(base, '/dav/missing', {headers: {Authorization: 'Bearer ' + grant.accessToken}})).status, 401);
   console.log('READY_RESTORE_APPLY');
@@ -97,8 +88,7 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   await page.goto(base + '/');
   await page.waitForURL(url => url.pathname === prefix + '/login');
   assert.notEqual((await page.context().cookies()).find(value => value.name === 'JSESSIONID')?.value, oldCookie);
-  await page.getByRole('button', {name: 'Verify passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: '(401)'}).waitFor();
+  await assertRejectedPasskey(page,base);
   await cdp.send('WebAuthn.clearCredentials', {authenticatorId});
   await page.goto(base + '/login');
   const oldPasswordFile = federated ? process.env.BUSYSTACK_UPSTREAM_PASSWORD_FILE : process.env.BUSYSTACK_BROWSER_PASSWORD_FILE;
@@ -107,7 +97,7 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(oldPassword);
   await Promise.all([page.waitForURL(url => url.pathname === prefix + '/login' && url.searchParams.has('error')),
-    page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+    page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
   if (federated) {
     await page.context().clearCookies({domain: /(^|\.)idp\.identity\.test$/});
     await organizationPrimary(page, base, privateValues, true);
@@ -117,14 +107,14 @@ export async function qualifyRestoration({page, base, privateValues, administrat
     await page.locator('input[name=username]').fill(username);
     await page.locator('input[name=password]').fill(password);
     await Promise.all([page.waitForURL(url => accountLocation(url, base)),
-      page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
-    await page.getByRole('heading', {name: 'BusyStack account', exact: true}).waitFor();
+      page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
+    await page.getByRole('heading', {name: 'Create a passkey', exact: true}).waitFor();
   }
   await primaryCannotMutate(page, base);
   await page.goto(base + '/security/passkeys');
-  await page.getByRole('button', {name: 'Register passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: 'Passkey registered.'}).waitFor();
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify passkey to complete MFA', exact: true}).click()]);
+  await page.getByRole('button', {name: 'Create passkey', exact: true}).click();
+  await page.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
+  await verifyPasskey(page,base);
   const fresh = await issueDavCredential(page, base, privateValues, 'Recovered device', username);
   await qualifyOAuth(page, base, privateValues, administratorPage,
     {clientId: grant.clientId, clientName: 'Browser Native Restore', existingClient: true});
@@ -144,13 +134,13 @@ export async function qualifyRestoration({page, base, privateValues, administrat
     await readerPage.goto(base + '/login');
     await readerPage.locator('input[name=username]').fill(readerUsername);
     await readerPage.locator('input[name=password]').fill(readerPassword);
-    await Promise.all([readerPage.waitForURL(base + '/'), readerPage.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+    await Promise.all([readerPage.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), readerPage.getByRole('button', {name: 'Sign in', exact: true}).click()]);
     await primaryCannotMutate(readerPage, base);
     await readerPage.goto(base + '/security/passkeys');
-    await readerPage.getByRole('button', {name: 'Register passkey', exact: true}).click();
-    await readerPage.locator('#security-status').filter({hasText: 'Passkey registered.'}).waitFor();
-    await Promise.all([readerPage.waitForURL(base + '/'), readerPage.getByRole('button', {name: 'Verify passkey to complete MFA', exact: true}).click()]);
-    await readerPage.locator('li').getByText(collectionName, {exact: true}).waitFor();
+    await readerPage.getByRole('button', {name: 'Create passkey', exact: true}).click();
+    await readerPage.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
+    await verifyPasskey(readerPage,base);
+    await openCollection(readerPage,base,collectionName);
     readerCredential = await issueDavCredential(readerPage, base, privateValues, 'Recovered shared read device', readerUsername);
   } finally {
     await readerCdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId: readerAuthenticator.authenticatorId, enabled: false});
@@ -161,14 +151,9 @@ export async function qualifyRestoration({page, base, privateValues, administrat
     readerEncoded: readerCredential.encoded}), {mode: 0o600});
   console.log('READY_RESTORE_VERIFY');
   await waitFor('RESTORE_VERIFIED');
-  await page.goto(base + '/');
-  const readerShares = page.locator('tbody tr').filter({has: page.getByText(readerUsername, {exact: true})});
-  const readerShareCount = await readerShares.count();
-  const restoredShare = readerShares.filter({has: page.locator(`input[name="collection"][value="${collection}"]`)});
-  assert.equal(await restoredShare.count(), 1);
-  await Promise.all([page.waitForURL(base + '/'), restoredShare.getByRole('button', {name: 'Remove individual access', exact: true}).click()]);
-  assert.equal(await restoredShare.count(), 0);
-  assert.equal(await readerShares.count(), readerShareCount - 1);
+  await revokeDirect(page,base,collection,readerUsername);
+  const readerShares=page.locator('table').filter({has:page.locator('caption').filter({hasText:'Accounts with direct grants'})}).locator('tbody tr').filter({has:page.getByText(readerUsername,{exact:true})});
+  assert.equal(await readerShares.count(),0);
   console.log('READY_RESTORE_REVOKED_READER_VERIFY');
   await waitFor('RESTORE_REVOKED_READER_VERIFIED');
   console.log('HTTPS_RESTORE_SHARED_RECIPIENT_FRESH_MFA_READ_WRITE_DENIAL_AND_REVOCATION_PASSED');

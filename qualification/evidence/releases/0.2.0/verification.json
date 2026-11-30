@@ -1,0 +1,95 @@
+{
+  "version": "0.2.0",
+  "status": "passed",
+  "qualificationKind": "real-desktop-editors-over-trusted-https",
+  "recordedAt": "2026-11-30T07:56:24.562403+00:00",
+  "runtimeVerificationCommit": "610d83b3bae1962ff21a7b9356703cd3cfc380e5",
+  "jarSha256": "3f06168b844ea13f2de1a1614f673051c23fbfd991e5f57744105b7f1bc434a5",
+  "localTestedImageId": "sha256:7a51add7e74be625e0dc502e36c6dacf07b41e2a337c9395f2acf32d1d404fe0",
+  "runtimeInputs": {
+    "Dockerfile": "46264ee831ccd41bb78e0694bad57742a6557ce4a155c9eee9d531427556fb1e",
+    "compose.yaml": "843834fdeab4dbe73e1243e4b87fb6d51f5d5b669b4e15de53bea4aa62b48901"
+  },
+  "clients": {
+    "thunderbird-system-vancouver": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "America/Vancouver",
+      "systemSelection": true,
+      "tzdata": "2026e",
+      "operations": [
+        "native wizard and credential prompt",
+        "timed creation and conditional change",
+        "finite recurrence and detached occurrence edit",
+        "restart and reopen",
+        "task completion and deletion",
+        "event deletion"
+      ],
+      "evidenceSha256": "54f29d3f210279ddc194ed0e978424f45ddcf07237c62bc4c435b7992d65583e"
+    },
+    "thunderbird-explicit-vancouver": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "America/Vancouver",
+      "systemSelection": false,
+      "tzdata": "2026e",
+      "operations": [
+        "native wizard and credential prompt",
+        "timed creation and conditional change",
+        "finite recurrence and detached occurrence edit",
+        "restart and reopen",
+        "task completion and deletion",
+        "event deletion"
+      ],
+      "evidenceSha256": "29ee9d39867110ebebf59cd44367cdf9b9c477c430f8eab2c671e4d460a619c4"
+    },
+    "thunderbird-explicit-berlin": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "Europe/Berlin",
+      "systemSelection": false,
+      "tzdata": "2026e",
+      "operations": [
+        "native wizard and credential prompt",
+        "timed creation and conditional change",
+        "finite recurrence and detached occurrence edit",
+        "restart and reopen",
+        "task completion and deletion",
+        "event deletion"
+      ],
+      "evidenceSha256": "beef7bdc8b292efc108e50e8648c36297c34b92952ed3ab38138e7b0ea9dbbef"
+    },
+    "gnome-vancouver": {
+      "status": "passed",
+      "client": "GNOME Calendar",
+      "version": "50.0-1",
+      "edsVersion": "3.56.2-8",
+      "effectiveTimeZone": "America/Vancouver",
+      "operations": [
+        "native connection wizard",
+        "independent EDS CRUD over HTTPS",
+        "timed event creation and time edit",
+        "reopen after client and server restarts",
+        "three native daily occurrences verified by server expansion",
+        "delete all occurrences, then GET 404"
+      ],
+      "editorEvidenceSha256": "5c6c5443caa906fd70b3285ee6d6de0bc83224046327c9ce3a9fdaf893bd6ba6",
+      "wizardEvidenceSha256": "d928f38f08ba8dea5e8a098ec8744d284ce24a8440636a09cd2459a440a92e3e",
+      "restartEvidenceSha256": "8d99fd1c33ba04f498d21906bc9a128fbeb5505e51adba02dd6983b683defafe"
+    }
+  },
+  "limitations": [
+    "The real desktop editors ran in disposable, automated X11 profiles on Linux AMD64.",
+    "The browser provisioned test credentials with a virtual CTAP2 authenticator.",
+    "GNOME restart and whole-series deletion checks were retained from separate disposable runs with the same executable and runtime inputs.",
+    "The native provider probe during Thunderbird discovery received HTTP 409 at the DAV root. Calendar-item writes, recurrence edits and task completion passed.",
+    "Other desktop versions, platforms and physical passkey devices were outside this run."
+  ],
+  "previousRecord": "https://github.com/busystack/caldav-server/blob/e36d74c614e400273f7083029d8a3fa0b10975ab/qualification/evidence/releases/0.2.0/verification.json"
+}

@@ -29,6 +29,236 @@ public class GroupService {
 
   public record Choice(UUID id, String name) {}
 
+  public record Summary(UUID id, String name, long members, long grants, String grantState) {}
+
+  private static final String GRANT_STATE =
+      "encode(sha256(convert_to(coalesce(string_agg("
+          + "c.collection_id::text || ':' || c.permission, ',' ORDER BY c.collection_id),"
+          + "''), 'UTF8')), 'hex')";
+
+  public record MemberView(UUID account, String username, String displayName, boolean enabled) {}
+
+  public org.busystack.caldav.management.PortalPage<Summary> search(
+      Authentication auth, String query, int page) {
+    administrator(auth);
+    if (query == null || query.length() > 200)
+      throw new IllegalArgumentException("Search is limited to 200 characters");
+    return org.busystack.caldav.management.PortalPage.of(
+        jdbc.query(
+            "SELECT g.id,g.name,(SELECT count(*) FROM sharing_group_members m WHERE m.group_id=g.id),(SELECT count(*) FROM collection_group_members c WHERE c.group_id=g.id) FROM sharing_groups g WHERE strpos(lower(g.name),lower(?))>0 ORDER BY g.name,g.id LIMIT 51 OFFSET ?",
+            (rs, row) ->
+                new Summary(
+                    rs.getObject(1, UUID.class),
+                    rs.getString(2),
+                    rs.getLong(3),
+                    rs.getLong(4),
+                    null),
+            query,
+            org.busystack.caldav.management.PortalPage.offset(page)),
+        page);
+  }
+
+  public Summary detail(Authentication auth, UUID group) {
+    administrator(auth);
+    var rows =
+        jdbc.query(
+            """
+            SELECT g.id, g.name,
+                   (SELECT count(*) FROM sharing_group_members m WHERE m.group_id=g.id),
+                   grants.total, grants.state
+            FROM sharing_groups g
+            CROSS JOIN LATERAL (
+              SELECT count(*) AS total, %s AS state
+              FROM collection_group_members c WHERE c.group_id=g.id
+            ) grants
+            WHERE g.id=?
+            """
+                .formatted(GRANT_STATE),
+            (rs, row) ->
+                new Summary(
+                    rs.getObject(1, UUID.class),
+                    rs.getString(2),
+                    rs.getLong(3),
+                    rs.getLong(4),
+                    rs.getString(5)),
+            group);
+    if (rows.isEmpty()) throw new StoreException(StoreException.Kind.NOT_FOUND);
+    return rows.getFirst();
+  }
+
+  public org.busystack.caldav.management.PortalPage<MemberView> members(
+      Authentication auth, UUID group, String query, int page) {
+    administrator(auth);
+    requireGroup(group);
+    if (query == null || query.length() > 200)
+      throw new IllegalArgumentException("Search is limited to 200 characters");
+    return org.busystack.caldav.management.PortalPage.of(
+        jdbc.query(
+            "SELECT a.id,a.username,a.display_name,a.enabled FROM sharing_group_members m JOIN accounts a ON a.id=m.account_id WHERE m.group_id=? AND (strpos(lower(a.username),lower(?))>0 OR strpos(lower(a.display_name),lower(?))>0) ORDER BY a.username,a.id LIMIT 51 OFFSET ?",
+            (rs, row) ->
+                new MemberView(
+                    rs.getObject(1, UUID.class),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getBoolean(4)),
+            group,
+            query,
+            query,
+            org.busystack.caldav.management.PortalPage.offset(page)),
+        page);
+  }
+
+  public org.busystack.caldav.management.PortalPage<MemberView> eligibleMembers(
+      Authentication auth, UUID group, String query, int page) {
+    administrator(auth);
+    requireGroup(group);
+    if (query == null || query.length() > 200)
+      throw new IllegalArgumentException("Search is limited to 200 characters");
+    return org.busystack.caldav.management.PortalPage.of(
+        jdbc.query(
+            """
+            SELECT a.id,a.username,a.display_name,a.enabled FROM accounts a
+            WHERE a.enabled AND NOT EXISTS (
+              SELECT 1 FROM sharing_group_members m WHERE m.group_id=? AND m.account_id=a.id
+            )
+            AND (strpos(lower(a.username),lower(?))>0 OR strpos(lower(a.display_name),lower(?))>0)
+            ORDER BY a.username,a.id LIMIT 51 OFFSET ?
+            """,
+            (rs, row) ->
+                new MemberView(
+                    rs.getObject(1, UUID.class),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getBoolean(4)),
+            group,
+            query,
+            query,
+            org.busystack.caldav.management.PortalPage.offset(page)),
+        page);
+  }
+
+  @Transactional(timeout = 30)
+  public void rename(Authentication auth, UUID group, String expected, String name) {
+    RecentAuthentication.requireMfa(auth);
+    DavMutationLock.exclusive(jdbc);
+    UUID actor = administrator(auth);
+    requireGroup(group);
+    validateName(name);
+    uniqueName(name, group);
+    if (jdbc.update("UPDATE sharing_groups SET name=? WHERE id=? AND name=?", name, group, expected)
+        != 1) throw new StoreException(StoreException.Kind.PRECONDITION);
+    audit.targeted(
+        actor,
+        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
+        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        group,
+        null);
+  }
+
+  @Transactional(timeout = 30)
+  public void changeMember(
+      Authentication auth,
+      UUID group,
+      String username,
+      UUID member,
+      boolean add,
+      boolean confirmed) {
+    changeMember(auth, group, username, member, add, confirmed, null);
+  }
+
+  @Transactional(timeout = 30)
+  public void changeMember(
+      Authentication auth,
+      UUID group,
+      String username,
+      UUID member,
+      boolean add,
+      boolean confirmed,
+      String expectedGrants) {
+    RecentAuthentication.requireMfa(auth);
+    DavMutationLock.exclusive(jdbc);
+    UUID actor = administrator(auth);
+    requireGroup(group);
+    if (!confirmed)
+      throw org.busystack.caldav.management.FormValidation.field(
+          "confirmed", "Confirm the effect on existing and future group access.");
+    if (expectedGrants != null && !expectedGrants.equals(grantState(group)))
+      throw new StoreException(StoreException.Kind.PRECONDITION);
+    if (add) member = accounts(Set.of(username)).iterator().next();
+    if (member == null) throw new IllegalArgumentException("An account is required");
+    lockAffected(group);
+    if (add
+        && !Boolean.TRUE.equals(
+            jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM sharing_group_members WHERE group_id=? AND account_id=?)",
+                Boolean.class,
+                group,
+                member))) {
+      if (jdbc.queryForObject(
+                  "SELECT count(*) FROM sharing_group_members WHERE group_id=?", Long.class, group)
+              >= 1000
+          || jdbc.queryForObject("SELECT count(*) FROM sharing_group_members", Long.class) >= 10000)
+        limit();
+    }
+    jdbc.query("SELECT set_config('busystack.defer_dav_bindings','on',true)", rs -> {});
+    int changed =
+        add
+            ? jdbc.update(
+                "INSERT INTO sharing_group_members(group_id,account_id) VALUES (?,?) ON CONFLICT DO NOTHING",
+                group,
+                member)
+            : jdbc.update(
+                "DELETE FROM sharing_group_members WHERE group_id=? AND account_id=?",
+                group,
+                member);
+    if (changed != 1) {
+      if (add)
+        throw org.busystack.caldav.management.FormValidation.conflict(
+            "username", "This account already belongs to the group. Review the current members.");
+      throw new StoreException(StoreException.Kind.PRECONDITION);
+    }
+    reconcileAffected(group);
+    jdbc.query("SELECT set_config('busystack.defer_dav_bindings','off',true)", rs -> {});
+    audit.targeted(
+        actor,
+        add
+            ? org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_MEMBER_ADDED
+            : org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_MEMBER_REMOVED,
+        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        group,
+        member);
+  }
+
+  private String grantState(UUID group) {
+    return jdbc.queryForObject(
+        "SELECT " + GRANT_STATE + " FROM collection_group_members c WHERE c.group_id=?",
+        String.class,
+        group);
+  }
+
+  public MemberView member(Authentication auth, UUID group, UUID account) {
+    administrator(auth);
+    var rows =
+        jdbc.query(
+            """
+        SELECT a.id,a.username,a.display_name,a.enabled
+        FROM sharing_group_members m JOIN accounts a ON a.id=m.account_id
+        WHERE m.group_id=? AND a.id=?
+        """,
+            (rs, row) ->
+                new MemberView(
+                    rs.getObject(1, UUID.class),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getBoolean(4)),
+            group,
+            account);
+    if (rows.isEmpty()) throw new StoreException(StoreException.Kind.NOT_FOUND);
+    return rows.getFirst();
+  }
+
   public record Grant(
       UUID collection, String collectionName, UUID group, String groupName, String permission) {}
 
@@ -87,6 +317,20 @@ public class GroupService {
     return List.copyOf(choices);
   }
 
+  public List<Choice> eligibleGroups(Authentication auth, UUID collection) {
+    sessions.assertCurrent(auth);
+    return jdbc.query(
+        """
+        SELECT g.id,g.name FROM sharing_groups g
+        WHERE NOT EXISTS (
+          SELECT 1 FROM collection_group_members m WHERE m.collection_id=? AND m.group_id=g.id
+        )
+        ORDER BY g.name,g.id LIMIT 1000
+        """,
+        (rs, row) -> new Choice(rs.getObject(1, UUID.class), rs.getString(2)),
+        collection);
+  }
+
   public List<Grant> ownedGrants(Authentication authentication) {
     return ownedGrants(authentication, 0).rows();
   }
@@ -128,11 +372,14 @@ public class GroupService {
     for (UUID member : members)
       jdbc.update(
           "INSERT INTO sharing_group_members(group_id,account_id) VALUES (?,?)", id, member);
-    audit.record(
+    audit.targeted(
         actor,
         org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_CREATED,
         org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        id,
         null);
+    audit.membershipDelta(actor, id, Set.of(), members);
     return id;
   }
 
@@ -168,11 +415,14 @@ public class GroupService {
         jdbc.update(
             "INSERT INTO sharing_group_members(group_id,account_id) VALUES (?,?)", group, member);
     jdbc.query("SELECT set_config('busystack.defer_dav_bindings','off',true)", rs -> {});
-    reconcileAffected(group);
-    audit.record(
+    if (!Set.copyOf(existing).equals(desired)) reconcileAffected(group);
+    audit.membershipDelta(actor, group, Set.copyOf(existing), desired);
+    audit.targeted(
         actor,
         org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
         org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        group,
         null);
   }
 
@@ -190,10 +440,12 @@ public class GroupService {
     reconcileAffected(group);
     jdbc.update("DELETE FROM sharing_groups WHERE id=?", group);
     jdbc.query("SELECT set_config('busystack.defer_dav_bindings','off',true)", rs -> {});
-    audit.record(
+    audit.targeted(
         actor,
         org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_DELETED,
         org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        group,
         null);
   }
 
@@ -215,22 +467,24 @@ public class GroupService {
           group);
     else {
       if (!Set.of("READ", "WRITE").contains(permission))
-        throw new IllegalArgumentException("Group permission must be READ, WRITE or REVOKE");
+        throw org.busystack.caldav.management.FormValidation.field(
+            "permission", "Choose read-only, read and write, or remove the group grant.");
       jdbc.update(
           "INSERT INTO collection_group_members(collection_id,group_id,permission) VALUES (?,?,?) ON CONFLICT(collection_id,group_id) DO UPDATE SET permission=EXCLUDED.permission",
           collection,
           group,
           permission);
     }
-    audit.record(
+    audit.targeted(
         actor,
         org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_SHARING_CHANGED,
         org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        group,
         null);
   }
 
   private UUID administrator(Authentication authentication) {
-    RecentAuthentication.requireMfa(authentication);
     var actor = sessions.assertCurrent(authentication);
     if (!Boolean.TRUE.equals(
         jdbc.queryForObject(
@@ -250,7 +504,8 @@ public class GroupService {
           jdbc.queryForList(
               "SELECT id FROM accounts WHERE username=? AND enabled", UUID.class, username);
       if (found.size() != 1)
-        throw new IllegalArgumentException("Every group member must name an active account");
+        throw org.busystack.caldav.management.FormValidation.field(
+            "username", "Enter the exact username of an active account.");
       members.add(found.getFirst());
     }
     return Set.copyOf(members);
@@ -293,12 +548,15 @@ public class GroupService {
             Boolean.class,
             name,
             except,
-            except))) throw new IllegalArgumentException("Group name is already in use");
+            except)))
+      throw org.busystack.caldav.management.FormValidation.conflict(
+          "name", "This group name is already in use. Choose another name.");
   }
 
   private static void validateName(String name) {
     if (name == null || name.isBlank() || name.length() > 200 || !XmlCharacters.valid(name))
-      throw new IllegalArgumentException("Group name must contain 1–200 characters");
+      throw org.busystack.caldav.management.FormValidation.field(
+          "name", "Use a group name of 1–200 characters.");
   }
 
   private static void limit() {

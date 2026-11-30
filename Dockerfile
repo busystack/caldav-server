@@ -1,5 +1,5 @@
 # Use python3 scripts/build-image.py to supply the verified Maven artifact.
-FROM eclipse-temurin:25-jdk@sha256:3ab7fc8d0b4ade8fef96903fb36767c1dbb4fd1535dcfad85b59c17afbbb5857 AS runtime
+FROM eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:d1b500f1a2a8e2cb1b0fa84e21c4a52963050cbd46b8a53fcb6a8eec0f57675f AS runtime
 ARG APPLICATION_VERSION
 ARG SOURCE_REVISION
 WORKDIR /opt/busystack
@@ -13,7 +13,14 @@ LABEL org.opencontainers.image.title="BusyStack CalDAV Server" \
       org.opencontainers.image.source="https://github.com/busystack/caldav-server" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"
 ENV SERVER_ADDRESS=0.0.0.0
-RUN groupadd --gid 10001 busystack && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin busystack && chown -R 10001:10001 /opt/busystack
+# The executable and notices are public artifacts, including for operator UID overrides.
+RUN find /opt/busystack -type d -exec chmod 0755 {} + \
+ && find /opt/busystack -type f -exec chmod 0644 {} + \
+ && groupadd --gid 10001 busystack \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin busystack \
+ && chown -R 10001:10001 /opt/busystack
 USER 10001:10001
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70.0", "-Djava.io.tmpdir=/tmp", "-jar", "/opt/busystack/application.jar"]
+# The shell only establishes private creation modes, then Java remains PID 1.
+# Keep each argument separate so bootstrap/recovery arguments pass through unchanged.
+ENTRYPOINT ["/bin/sh", "-ec", "umask 077; exec \"$@\"", "busystack", "java", "-XX:MaxRAMPercentage=40.0", "-XX:+ExitOnOutOfMemoryError", "-Djava.io.tmpdir=/tmp", "-jar", "/opt/busystack/application.jar"]

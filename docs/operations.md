@@ -18,11 +18,40 @@ cd caldav-server-@VERSION@-deploy
 cp .env.example .env
 # Edit .env and create private secrets using the instructions below.
 docker compose config --quiet
-docker compose pull
+docker compose pull --policy missing
 docker compose up -d --no-build --wait
 ```
 
-For the JAR alternative, download and checksum `caldav-server-@VERSION@.jar`, use Java 25 (selected Temurin 25.0.4.1+1) and PostgreSQL 18.6 with a dedicated non-superuser owner role, file-backed Spring config-tree credentials, loopback HTTP and an HTTPS reverse proxy. Substitute its absolute downloaded path for `target/caldav-server-@VERSION@.jar` in command examples below. No native service manager or database installer is supplied.
+For the JAR alternative, download and checksum `caldav-server-@VERSION@.jar`, use Java 25 (selected Temurin 25.0.5.1+2), set `umask 077` before launching with `-XX:+ExitOnOutOfMemoryError`, and use PostgreSQL 18.6 with a dedicated non-superuser owner role, file-backed Spring config-tree credentials, loopback HTTP and an HTTPS reverse proxy. Substitute its absolute downloaded path for `target/caldav-server-@VERSION@.jar` in command examples below. No native service manager or database installer is supplied.
+
+The container sets this private umask before executing Java as PID 1. Standalone
+process supervision must likewise use umask 0077 (for example, systemd `UMask=0077`).
+This also makes servlet multipart buffers 0600 at creation, independently of their
+0700 containing directory. A standalone shell launch is:
+
+```sh
+umask 077
+java -XX:+ExitOnOutOfMemoryError -jar target/caldav-server-@VERSION@.jar
+```
+
+The portability directory defaults to `${java.io.tmpdir}/busystack-portability`,
+owned by the application user with mode 0700 (files 0600). Standalone operators
+must provide at least 384 MiB available temporary space and protect that directory
+from web serving and unrelated writers. Restart invalidates pending previews and
+cleans recognized orphan files under an exclusive instance lock; a stopped JAR
+cannot clean crash remnants until its next start. Compose provides a 384 MiB `/tmp`
+tmpfs and a 40% heap ceiling within the 1 GiB memory limit. The shared portability
+ledger reserves at most 272 MiB, including multipart buffers, retained previews,
+active exports and parser indexes; cleanup failures retain their reservations.
+See [portability](portability.md) for precise bounds and retry behavior.
+
+The supported launch policy terminates the JVM on a real allocation failure using
+Java's `-XX:+ExitOnOutOfMemoryError`. This prevents a damaged live process from
+retaining unusable in-memory reservations or confirmation claims. Compose restarts
+the application; standalone operators must restart the JAR. PostgreSQL still
+controls transaction commit/rollback, pending preview tokens are invalid after
+restart, and recognized private-file remnants are cleaned at startup. A stopped
+standalone JAR cannot remove those files before its next start.
 
 ## Developer build and verification
 
@@ -71,7 +100,7 @@ docker compose ps
 
 The base URL and issuer must be equal, canonical absolute URLs with no trailing slash, query, credentials, fragment, or percent-encoded path. Configuration is validated at startup. These are external addresses, not `http://application:8080` or `http://database:5432`. Loopback HTTP is accepted only with the explicit development switch `BUSYSTACK_ALLOW_INSECURE_LOCAL=true`; that setting does not make HTTP suitable for network credential use.
 
-The application runs as UID/GID 10001, with a read-only root filesystem, a bounded temporary directory, dropped Linux capabilities, and a 1 GiB container memory limit. That memory limit is a conservative engineering default, not a measured production capacity claim. PostgreSQL data is persisted at `/var/lib/postgresql`, the PostgreSQL 18 image's volume root. No database port is published. The application listener is published only on `127.@VERSION@`, port 8080 by default (`BUSYSTACK_HTTP_PORT` can change the host port).
+The application runs as UID/GID 10001, with a read-only root filesystem, a bounded temporary directory, dropped Linux capabilities, and a 1 GiB container memory limit. That memory limit is a conservative engineering default, not a measured production capacity claim. PostgreSQL data is persisted at `/var/lib/postgresql`, the PostgreSQL 18 image's volume root. No database port is published. The application listener is published only on `127.0.0.1`, port 8080 by default (`BUSYSTACK_HTTP_PORT` can change the host port).
 
 PostgreSQL administration uses a separate secret. Initialization creates a non-superuser `busystack` database owner for application migrations and runtime. Initialization scripts run only on an empty database volume. Replacing a password file does not rotate an already initialized PostgreSQL role; rotate the database role and secret together during controlled downtime.
 
@@ -79,7 +108,7 @@ Compose secret mounts supply `spring.datasource.password` through Spring's confi
 
 ## HTTPS and proxy paths
 
-Terminate TLS at a configured reverse proxy and allow its local connection to `127.@VERSION@:8080`. Deny public access to `/actuator/`; health probes are for local/container monitoring. Set request-size and timeout limits at the proxy as well as the application. Use valid certificates and clients' normal certificate validation.
+Terminate TLS at a configured reverse proxy and allow its local connection to `127.0.0.1:8080`. Deny public access to `/actuator/`; health probes are for local/container monitoring. Set request-size and timeout limits at the proxy as well as the application. Use valid certificates and clients' normal certificate validation.
 
 Put either location arrangement below inside your proxy's HTTPS virtual host, using its real certificate chain and private key. For example, the surrounding Nginx configuration is:
 
@@ -111,7 +140,7 @@ location / {
     client_max_body_size 1m;
     proxy_connect_timeout 5s;
     proxy_read_timeout 120s;
-    proxy_pass http://127.@VERSION@:8080;
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host calendar.example.org;
     proxy_set_header Forwarded "";
     proxy_set_header X-Forwarded-Host "";
@@ -130,7 +159,7 @@ location = /.well-known/caldav {
     return 308 https://calendar.example.org/calendar/dav/;
 }
 location = /.well-known/oauth-authorization-server/calendar {
-    proxy_pass http://127.@VERSION@:8080/calendar/.well-known/oauth-authorization-server;
+    proxy_pass http://127.0.0.1:8080/calendar/.well-known/oauth-authorization-server;
     proxy_set_header Host calendar.example.org;
     proxy_set_header Forwarded "";
     proxy_set_header X-Forwarded-Host "";
@@ -139,7 +168,7 @@ location = /.well-known/oauth-authorization-server/calendar {
 location ^~ /calendar/actuator/ { return 404; }
 location /calendar/ {
     client_max_body_size 1m;
-    proxy_pass http://127.@VERSION@:8080;
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host calendar.example.org;
     proxy_set_header Forwarded "";
     proxy_set_header X-Forwarded-Host "";
@@ -149,12 +178,39 @@ location /calendar/ {
 
 The metadata URL follows [RFC 8414 §3](https://www.rfc-editor.org/rfc/rfc8414.html#section-3): the well-known segment is inserted before the issuer's path. The Spring application's local metadata endpoint remains inside its servlet context. Use literal configured authority/prefix values in these mappings. The embedded TLS security suite exercises a servlet subpath. The final packaged image passed actual pinned Nginx `/team`, root TLS, cross-site Keycloak and local/federated HTTPS restoration profiles with normal test-CA validation; see [exact image/evidence scope](https://github.com/busystack/caldav-server/blob/f3ba60d360117c44b3dfeb6dc9848778a98ef06a/qualification/evidence/README.md). Later protocol/schema changes require corresponding artifact reruns.
 
-## Local administrator bootstrap
+## Protected browser initialization
 
-There is no default administrator password or unauthenticated setup endpoint. The local bootstrap command requires an empty account database, a private owner-only password file, and `--spring.main.web-application-type=none`. Use the executable JAR with database configuration supplied securely through environment/configuration:
+Use [Getting Started](GETTING_STARTED.md) as the canonical installation and user
+sequence. After startup and HTTPS verification, open the configured URL. On a new
+database the dedicated setup screen directs the local operator to run:
 
 ```sh
-java -jar target/caldav-server-@VERSION@.jar \
+bash scripts/initialize.sh
+```
+
+Run from the extracted deployment directory against its healthy database. Only
+that one-off local command prints a 256-bit random code. Its operator-profile
+container disables the Docker log driver so the code cannot be retained in
+container logs; normal application logging is unchanged. The database stores a
+purpose-separated SHA-256 verifier for 15 minutes. Each issuance replaces the
+previous code; five invalid attempts invalidate it. The browser form uses CSRF,
+no-store and no-referrer. The code is never supplied in a URL. Initialization
+locks a singleton database row and uses AccountService transactionally. V15
+permanently closes setup when any account is inserted, including offline bootstrap
+and allowlisted federation. Existing accounts, including disabled ones, seed the
+closed latch on upgrade. Restore invalidates pending codes and preserves closure.
+After browser creation, BusyStack redirects to normal sign-in. Register the first
+passkey and use Verify and continue to supply the separate assertion. BusyStack
+then opens Overview or the saved task. Registration alone leaves the browser
+session incomplete. Sensitive actions use the ten-minute freshness policy.
+
+## Local administrator bootstrap
+
+There is no default administrator password. The official installation uses protected browser setup above; the established offline bootstrap below remains available for controlled operator use only on an untouched empty database. The local bootstrap command requires an empty account database, a private owner-only password file, and `--spring.main.web-application-type=none`. Use the executable JAR with database configuration supplied securely through environment/configuration:
+
+```sh
+umask 077
+java -XX:+ExitOnOutOfMemoryError -jar target/caldav-server-@VERSION@.jar \
   --spring.main.web-application-type=none \
   --busystack.bootstrap=true \
   --busystack.bootstrap-username=administrator \
@@ -187,14 +243,20 @@ The image must already be pulled (or source-built for development) and the datab
 
 ## First browser sign-in and user creation
 
-1. Open the configured public HTTPS address in a browser that trusts its certificate. Use the final hostname: passkeys are bound to its relying-party ID and origin. At **Sign in to BusyStack**, enter the bootstrap username/password and choose **Verify password**.
-2. Follow **enroll your first passkey** or open **Passkeys and authentication**. Give it a name, choose **Register passkey**, and complete the authenticator's user-verification prompt. Choose **Verify passkey to complete MFA** for the same account. Registration alone is not the completed two-factor sign-in.
-3. Return to **Account management**, then open **Administration**. Under **Provision an account**, enter the new user's username, display name and initial password and choose **Create account**. Usernames start with an ASCII letter or digit and contain only ASCII letters, digits, `.`, `_` or `-`, up to 64 characters. Passwords use the limits above. The new account is an ordinary user; administrator status does not grant access to that user's private calendars.
-4. Give the initial credential to the intended user through a secure channel. Sign out of the administrator session. The new user signs in and enrolls/verifies their own passkey using the same steps. Account changes require both factors verified within ten minutes. When they become stale, return to `/login` and use **Verify password** and **Verify passkey** for the same account. For an already enrolled account, the passkey settings page requires that recent MFA and redirects to login until it is complete.
-5. On the user's account page, use **Create a collection** to create an **Events** collection and a separate **Tasks** collection. Their displayed component types are `VEVENT` and `VTODO`. The account interface manages collections and access; create and edit the actual events/tasks in a CalDAV client.
-6. Under **DAV credentials**, enter a device/application label and a lifetime from 1 to 365 days, then choose **Issue credential**. The **New DAV credential** page shows the complete secret once. Copy it directly into that client's password store; do not use the account password. Losing the secret requires issuing a replacement, not retrieving the old one. Return to the account page to revoke a device's credential when needed.
+Follow [the user portal guide](portal.md) for primary sign-in, passkey enrollment
+and verification, collection creation, credential issuance and client configuration.
+Administrators use **Server administration → Accounts → Create account**, transfer
+the initial password securely, and let the user enroll their own factors. See
+[administration](administration.md) for account/group/audit workflows and boundaries.
+The account detail page supplies nonsecret handoff instructions. A completed browser session has thirty minutes of idle time and an eight-hour overall limit.
 
-Keep a second enrolled authenticator or securely stored recovery codes where possible. A virtual-authenticator test does not establish that a particular physical device or synchronized passkey provider works; check that device before relying on it. The documented offline recovery procedure remains available to the server operator.
+For portal imports, add a proxy location allowing a 65 MiB multipart request only
+at `/portability/preview`, preserving any application prefix. The supplied
+`deployment/nginx-*.conf.example` files include it. DAV continues to use its existing
+1 MiB body limit. See [portability](portability.md) for bounded temporary storage,
+preview expiry, transactional writes and export format.
+Retain the examples' exact `/portability` location as well as the processing
+prefix; it preserves the portal entry URI and its canonical login redirect.
 
 ## Client access and sync compatibility
 
@@ -230,7 +292,7 @@ The default accepts `Depth: 1` only with XML sync-level 1. Missing Depth and `De
 
 `/actuator/health/liveness` and `/actuator/health/readiness` return probe status without details. The Compose application health check calls readiness locally. Readiness includes the database check. Only health endpoints are exposed by Actuator; there is no public diagnostic dump.
 
-The database connection pool is bounded to 10 connections; connection acquisition times out after 10 seconds. Servlet form bodies are limited to 64 KiB, accepted calendar objects to 1 MiB in the persistence schema, and the container temporary filesystem to 128 MiB. DAV request bodies are streamed with a 1 MiB cap; compressed Content-Encoding is rejected with 415 rather than decompressed. The principal protocol/query limits are below; exceeding a budget returns an explicit failure rather than incomplete matching data. These are work bounds, not measured capacity guarantees.
+The database connection pool is bounded to 10 connections; connection acquisition times out after 10 seconds. Servlet form bodies are limited to 64 KiB, accepted calendar objects to 1 MiB in the persistence schema, and the container temporary filesystem to 384 MiB. DAV request bodies are streamed with a 1 MiB cap; compressed Content-Encoding is rejected with 415 rather than decompressed. The principal protocol/query limits are below; exceeding a budget returns an explicit failure rather than incomplete matching data. These are work bounds, not measured capacity guarantees.
 
 | Boundary | Current limit |
 | --- | --- |
@@ -278,7 +340,7 @@ Keep history intact under the supported default. Any future operator pruning int
 
 The database contains account/principal mappings, ownership, memberships, calendar representations, revisions, history, DAV credential verifiers, and the implemented OAuth persistence tables. Back up it and the deployment configuration/secret files. Store encrypted backups outside the server, control access, and periodically test restoration. The selected OAuth access-token model uses opaque reference tokens, so it does not require a JWT signing-key file. Any future cryptographic material must be added to the recovery contract before functionality relying on it is released.
 
-From the checkout with the same Compose configuration environment:
+From the extracted deployment directory with the same Compose project and configuration:
 
 ```sh
 install -d -m 700 /private/backups
@@ -287,16 +349,16 @@ install -d -m 700 /private/backups
 
 The script creates a consistent PostgreSQL custom-format archive and a SHA-256 checksum with private file permissions. It refuses to overwrite an existing archive. Retain the exact application version, Compose configuration, and secret material separately. Never publish backups as CI artifacts.
 
-Restore only to a newly initialized, isolated database. Stop every application instance first. The script accepts a complete, unique, successful migration history from V1 through at most V13; failed, missing, duplicate, gapped and future histories fail closed. It refuses a running application or any nonempty target database and never removes an existing volume or database:
+Restore only to a newly initialized, isolated database. Stop every application instance first. The script accepts a complete, unique, successful migration history from V1 through at most V19; failed, missing, duplicate, gapped and future histories fail closed. It refuses a running application or any nonempty target database and never removes an existing volume or database:
 
 ```sh
 docker compose stop application
 ./scripts/restore.sh /private/backups/caldav-2026-10-27.dump
 ```
 
-After loading an archive at schema versions 1 through 13, restoration disables all accounts, changes the durable `system_state.recovery_epoch`, deletes all restored DAV credentials, passkeys and OAuth authorizations/consents, and revokes refresh-token families. It also deletes JDBC browser sessions, single-use recovery codes, WebAuthn ceremony records and login-throttle state, rotates every account security epoch and records the restore in the security audit. It preserves external issuer/subject mappings but expires their upstream-authentication timestamps. Sync tokens include the changed epoch; pre-restore tokens must be rejected. Disabling restored accounts and removing restored credentials/grants prevents passwords or credentials changed/revoked after the backup from silently becoming valid again. DAV bindings, folders, dead properties, sharing groups, group memberships/grants and the retired-principal identity registry remain authoritative data and are retained. Registered OAuth clients remain registered, but users must authorize fresh grants. If loading or invalidation fails, leave the application stopped and investigate. This script refuses later migrations until the recovery policy is updated for new persisted security state.
+After loading an archive in the supported V1–V19 range, restoration disables all accounts, changes the durable `system_state.recovery_epoch`, deletes all restored DAV credentials, passkeys and OAuth authorizations/consents, and revokes refresh-token families. It also deletes JDBC browser sessions, pending navigation and provider flows, issuance intents, single-use recovery codes, WebAuthn ceremony records and login-throttle state, rotates every account security epoch and records the restore in the security audit. It preserves external issuer/subject mappings but expires their upstream-authentication timestamps. Sync tokens include the changed epoch; pre-restore tokens must be rejected. Disabling restored accounts and removing restored credentials/grants prevents passwords or credentials changed/revoked after the backup from silently becoming valid again. DAV bindings, folders, dead properties, sharing groups, group memberships/grants and the retired-principal identity registry remain authoritative data and are retained. Registered OAuth clients remain registered, but users must authorize fresh grants. If loading or invalidation fails, leave the application stopped and investigate. This script refuses later migrations until the recovery policy is updated for new persisted security state.
 
-Keep **all** application instances stopped while loading and invalidating restored state. For a supported older archive, including the reviewed V9 schema, the current image can then start with every account disabled to apply forward migrations; stop it again before controlled account recovery. This is an offline upgrade arrangement, not a rolling upgrade. Do not start another older application instance against the upgraded database. The required operations harness exercises both same-version restoration and V9 restoration followed by migration to V13.
+Keep **all** application instances stopped while loading and invalidating restored state. For a supported older archive, including the reviewed V9 schema, the current image can then start with every account disabled to apply forward migrations; stop it again before controlled account recovery. This is an offline upgrade arrangement, not a rolling upgrade. Do not start another older application instance against the upgraded database. The required operations harness exercises both same-version restoration and V9 restoration followed by migration to V19.
 
 After independently verifying a user's identity, use the controlled local recovery operation with an owner-only file containing a fresh password:
 
@@ -334,6 +396,6 @@ Take and verify a backup, retain the previous application artifact/configuration
 python3 scripts/build-image.py --compose up -d --no-build --no-deps --wait application
 ```
 
-Keep the same Compose project, secret paths and public URL. Inspect startup/migration status and verify discovery, an existing resource and synchronization before reopening access. Flyway applies versioned migrations and validates their checksums at startup; production schema auto-mutation is not enabled. Migrations are forward-only unless a particular migration has a separately tested reversal. Rolling back a JAR does not safely roll back a database schema. Version @VERSION@ uses migrations V1–V13 and introduces no migration during final release preparation.
+Keep the same Compose project, secret paths and public URL. Inspect startup/migration status and verify discovery, an existing resource and synchronization before reopening access. Flyway applies versioned migrations and validates their checksums at startup; production schema auto-mutation is not enabled. Migrations are forward-only unless a particular migration has a separately tested reversal. Rolling back a JAR does not safely roll back a database schema. Version @VERSION@ uses migrations V1–V19. V19 stores short-lived browser navigation and provider flows separately from session attributes. Restore clears all pending browser flows. V18 adds browser issuance intents and a recovery-code generation marker; restore deletes issuance receipts. V17 adds VJOURNAL to the collection constraint and does not add security state. V14 adds nullable opaque administrative audit targets; V15 adds protected installation state and invalidates outstanding initialization codes during restore; V16 scopes group reconciliation to non-nested-loop join planning after a reproduced cached-plan timeout; its thirty-second deadline and authorization remain unchanged. Published migrations remain unchanged.
 
 The native Thunderbird and Python client results are scoped to their recorded versions and interoperability profile; see [client evidence](../qualification/clients/README.md). This Compose arrangement provides no high availability, automatic failover or measured user-capacity guarantee. The [executed workload record](performance.md) reports the actual host/image/dataset, end-to-end latency, sampled memory/CPU and PostgreSQL behavior; raw evidence is retained separately. It is one sequential client, not a user-capacity or concurrency guarantee.

@@ -1,5 +1,35 @@
 # Calendar semantics and bounded work
 
+RFC 10051 §§11.1–11.2 updates the task data rules: VTODO may contain DURATION
+without DTSTART, and STATUS may be PENDING or FAILED. DUE and DURATION remain
+mutually exclusive; VEVENT constraints are unchanged. A duration-only task remains
+undated: validation, time-range filtering and report expansion do not invent a
+start or due timestamp. Accepted source bytes remain authoritative for these tasks.
+The first-party parser registers task/status factories through official iCal4j
+interfaces and retains original property and alarm validation. It also registers
+the upstream task metadata models (ESTIMATED-DURATION, TASK-MODE, REASON, SUBSTATE
+and VSTATUS), with first-party structural checks for VSTATUS. REASON requires
+an absolute URI in VSTATUS or PARTICIPANT; SUBSTATE requires a token in VSTATUS.
+PARTICIPANT permits at most one REASON and PERCENT-COMPLETE. Unknown property
+parameters remain opaque; those property rules are not imposed on similarly
+named unregistered parameters. Storage and
+preservation of these fields does not implement automatic task execution.
+
+Known URI/CAL-ADDRESS values and their defined address/URI parameters require an
+absolute URI (RFC5545 §§3.3.3,3.3.13). Text identifiers, binary attachments and
+untyped unknown extensions retain their own rules. REQUEST-STATUS uses its defined
+two- or three-level numeric code and escaped text fields. Calendar-data timezone
+validation uses an application factory retaining upstream required fields and
+property validation while allowing repeated TZNAMEs under RFC5545 §3.6.5. It does
+not apply the upstream iTIP-only singleton-name rule to stored calendar data.
+Open CUTYPE, ROLE, PARTSTAT, RELTYPE and VALUE vocabularies still require valid
+tokens; unknown valid tokens remain preserved. RANGE uses THISANDFUTURE under
+RFC5545 §3.2.13; the retired THISANDPRIOR value is not interpreted as a single
+occurrence or silently retained as a current range operation.
+UTC offsets -0000 and -000000 are rejected before typed offset parsing can lose
+their sign (RFC5545 §3.3.14). Valid positive zero retains its submitted precision
+in the authoritative stored representation.
+
 The [independent-audit correction record](standards-corrections.md) supersedes the earlier blanket validation claims. The later IV-CAL-01 follow-up checks original BYDAY ordinals, RFC duration alternatives and the exact ASCII initial calendar structure before typed normalization. Shared duration checks include relative triggers and duration-ended periods; valid ASCII structural case and the supported leading BOM affect only the derived reader, never authoritative bytes. `CalendarConstraints` enforces component and cross-property requirements at the write boundary, and `RecurrenceRuleSyntax` checks original RRULE parts before library normalization can discard duplicates. No event series is expanded for write validation. The parsing input adapter unfolds octets before strict UTF-8 decoding, including folds inside a multibyte character, and canonicalizes only structural identifier spelling in a derived reader. Already-valid input octets, case-sensitive identifiers and values remain unchanged. The default [local observance UNTIL input exception](observance-until-compatibility.md) runs before strict validation and makes corrected bytes authoritative for that narrow case; disabling it restores rejection. These corrections do not modify the upstream-derived parser or timezone-builder sources.
 
 `ObservanceZoneRules` constructs chronological rules from the submitted observances. Finite eras and explicit dates determine the final regime; an unbounded annual tail is admitted only after checking its ordering and offset continuity across the Gregorian cycle. Today's active STANDARD/DAYLIGHT pair is not used to select future rules. Unproven complex shapes retain explicit coverage limits and fail beyond coverage instead of returning guessed instants. List-TEXT filters use decoded values once, while URI and other non-TEXT properties retain their own representation.
@@ -21,3 +51,39 @@ Input is limited to 1 MiB, with separate component/property/parameter/nesting bo
 Evidence: `CalendarAuditCorrectionsTest`, `CalendarAuditAtomicityIT`, `CalendarSemanticsTest`, `CalendarFreeBusySourcesTest`, `CalendarParameterSemanticsTest`, `CalendarEdgeSemanticsTest`, `CalendarTextProfileTest`, `CalendarExpansionSemanticsTest`, `CalendarTimezoneRdateTest`, `CalendarTimezoneCoverageTest`, `CalendarDuplicateRecurrenceTest`, `CalendarTimezoneRequirementTest`, `CalendarDataProjectionTest`, and `ThunderbirdCalendarFixturesTest`. The Thunderbird fixtures preserve real native-provider output from qualification; their provenance is in `src/test/resources/calendar/clients/README.md`. HTTP/client evidence is maintained separately in the conformance and interoperability matrices.
 
 Normative references: [RFC 4791](https://www.rfc-editor.org/rfc/rfc4791.html), particularly sections 7.3, 7.5, 7.10 and 9.9; [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html), particularly sections 3.3.6, 3.8.4.4 and 3.8.5.3; [RFC 6868](https://www.rfc-editor.org/rfc/rfc6868.html). The official unmodified parser and narrowly scoped application-owned parameter adapter are documented in `ical4j-parser-patch.md`; former copied implementations remain only in Git history.
+
+Attendee participation and identity parameters remain valid on events/tasks, but
+RFC5545 §3.8.4.1 prohibits them on VALARM delivery addresses. Plain addresses and
+unknown extension parameters remain accepted; no alarm delivery engine is added.
+
+DTEND, DUE and RECURRENCE-ID retain the floating local form if and only if the
+related DTSTART is floating (RFC5545 §§3.8.2.2–3,3.8.4.4). A report timezone
+interprets valid floating pairs; it does not make mixed floating/absolute pairs
+valid. RDATE/EXDATE and observance UNTIL keep their separate existing rules.
+
+### Remaining value-type and end-date clauses (9 November 2026)
+
+Explicit `VALUE=TIME` extension data follows RFC 5545 §3.3.12: six digits,
+valid hour/minute/second ranges, optional UTC suffix, and no numeric UTC offset.
+UTC TIME values cannot also carry TZID. Floating and embedded-zone forms retain
+their representation; the server does not derive a date or execute unknown
+extension fields. A syntactic leap-second value can be retained without inventing
+its date. Unknown experimental value types on extension properties remain opaque.
+
+ATTACH supports its defined URI/default and BINARY alternatives (§§3.3,3.8.1.1).
+BINARY still requires BASE64; FMTTYPE remains recommended rather than mandatory.
+Explicit default `ENCODING=8BIT` URI attachments use the official URI constructor
+through a first-party factory, retaining parameters and model-copy/report behavior.
+The upstream validators and binary decoder remain unchanged. Repeated event/task
+and email-alarm attachments remain supported; AUDIO retains its one-attachment
+limit. Attachment URIs are stored without retrieving their targets.
+
+The VEVENT grammar does not explicitly prohibit repeated DTEND: its comment
+excludes coexistence with DURATION but omits the preceding group's singleton
+restriction. Section 3.8.2.2 likewise omits a once-only conformance rule. Verified
+erratum6109 corrects an exclusive-end example, not cardinality. Accepted repeated
+ends are preserved; every supplied DTEND must independently satisfy the explicit
+DTSTART type, floating-form and later-than constraints. No singleton restriction
+was added merely to satisfy the former qualification hypothesis. The existing
+first-end interpretation for report calculations is unchanged where several valid
+ends are supplied; such ambiguous data is best avoided by producers.
