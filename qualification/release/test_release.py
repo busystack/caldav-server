@@ -672,6 +672,10 @@ class GuideIntegrityTest(unittest.TestCase):
     def test_missing_guide_missing_screenshot_and_broken_link_fail_validation(self):
         files = {str(p.relative_to(ROOT)): p.read_bytes()
                  for base in ('docs', 'deployment') for p in (ROOT / base).rglob('*') if p.is_file()}
+        version = versions.resolve(ROOT)
+        files['docs/GETTING_STARTED.md'] = files['docs/GETTING_STARTED.md'].replace(b'@VERSION@', version.encode())
+        receipt = versions.receipt_path(version)
+        files[receipt] = (ROOT / receipt).read_bytes()
         bundle.validate_guide(files)
         without_guide = files.copy()
         without_guide.pop('docs/GETTING_STARTED.md')
