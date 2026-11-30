@@ -231,9 +231,9 @@ def deployment_files(qualified, version, compose, identity, sbom):
         files[name] = content(name)
     for name in ('nginx-root.conf.example', 'nginx-subpath.conf.example'):
         files['deployment/' + name] = content('deployment/' + name, render=True)
-    validate_guide(files)
     receipt = versions.receipt_path(version)
     files[receipt] = content(receipt)
+    validate_guide(files)
     notices = {name: content(name) for name in ('LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES')}
     for base in ('licenses', 'src/main/resources/META-INF/licenses'):
         for name in qualified.under(base):
