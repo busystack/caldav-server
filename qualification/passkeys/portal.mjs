@@ -193,8 +193,11 @@ export async function qualifyPortalPresentation(page,base,collection,administrat
         assert.equal(await page.locator('main h1').count(),1,path+' must have one primary heading');
         assert.equal(await page.locator('link[rel=stylesheet]').count(),1);
         assert.ok(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor!=='rgba(0, 0, 0, 0)'),path+' must be styled');
-        if(output) await page.screenshot({path:output+'/'+suffix+'-'+viewport.width+'-'+path.replaceAll('/','_').replaceAll('?','_')+'.png',fullPage:true});
-        if(output && viewport.width===1280) writeFileSync(output+'/'+suffix+'-'+path.replaceAll('/','_')+'-accessibility.txt',await page.locator('main').ariaSnapshot());
+        if(output) {
+          const filename=path.replaceAll('/','_').replaceAll('?','_');
+          await page.screenshot({path:output+'/'+suffix+'-'+viewport.width+'-'+filename+'.png',fullPage:true});
+          if(viewport.width===1280) writeFileSync(output+'/'+suffix+'-'+filename+'-accessibility.txt',await page.locator('main').ariaSnapshot());
+        }
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),path+' must fit the viewport');
         const unlabeled=await page.locator('input:not([type=hidden]),select,textarea').evaluateAll(elements=>elements.filter(e=>!e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e=>e.name||e.id));
         assert.deepEqual(unlabeled,[],path+' control labels');
