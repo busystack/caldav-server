@@ -41,7 +41,11 @@ def command(*args):
 def api(path, missing=False, method='GET', fields=None):
     arguments = ['gh', 'api', '--method', method, path]
     for key, value in (fields or {}).items():
-        arguments += ['-f', f'{key}={value}']
+        # --raw-field serializes every value as a JSON string.  Use gh's typed
+        # field form for booleans/numbers required by REST request schemas.
+        typed = isinstance(value, (bool, int))
+        encoded = str(value).lower() if isinstance(value, bool) else str(value)
+        arguments += ['-F' if typed else '-f', f'{key}={encoded}']
     result = subprocess.run(arguments, capture_output=True, text=True)
     if result.returncode:
         if missing and '(HTTP 404)' in result.stderr:
@@ -72,9 +76,9 @@ def create_draft_release(tag, source_sha, version, notes):
         'target_commitish': source_sha,
         'name': 'BusyStack CalDAV Server ' + version,
         'body': notes,
-        'draft': 'true',
-        'prerelease': 'false',
-        'generate_release_notes': 'false',
+        'draft': True,
+        'prerelease': False,
+        'generate_release_notes': False,
     })
     assert release and release['tag_name'] == tag, 'Created draft release has the wrong tag'
     assert release['draft'], 'Created release is not a draft'
