@@ -504,7 +504,6 @@ class VersionAndProvenanceTest(unittest.TestCase):
             def command(*args):
                 if args[:3] == ('docker', 'image', 'inspect'): return json.dumps([config])
                 if args[:2] == ('docker', 'run'): return record['files'][versions.jar_name(record['version'])] + '  application.jar'
-                if args[:3] == ('gh', 'release', 'verify'): return '{}'
                 return real_command(*args)
             real_run = subprocess.run
             def execute(command, *args, **kwargs):
@@ -519,6 +518,8 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     state['release']['assets'].append({'name': asset.name, 'digest': 'sha256:' + candidate.sha256(asset)})
                 if command[:3] == ['gh', 'release', 'edit']:
                     state['release'].update(draft=False, immutable=True)
+                if command[:3] == ['gh', 'release', 'verify']:
+                    return subprocess.CompletedProcess(command, 0, stdout='{}', stderr='')
                 return subprocess.CompletedProcess(command, 0)
             environment = {'GITHUB_REPOSITORY': publish.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': controller}
             def promote(staged_digest, version):
@@ -559,6 +560,21 @@ class PublicationGateTest(unittest.TestCase):
             'gh', 'api', '--method', 'POST', 'repos/example/releases',
             '-f', 'body=qualified notes', '-F', 'draft=true', '-F', 'prerelease=false',
             '-F', 'generate_release_notes=false'])
+
+    def test_release_attestation_waits_only_for_github_visibility_race(self):
+        missing = subprocess.CompletedProcess([], 1, stdout='', stderr='no attestations for tag v0.2.0 (sha1:example)')
+        verified = subprocess.CompletedProcess([], 0, stdout='{"verified": true}', stderr='')
+        with patch.object(publish.subprocess, 'run', side_effect=[missing, verified]) as run, patch.object(publish.time, 'sleep') as sleep:
+            self.assertEqual(publish.verify_release_attestation('v0.2.0'), {'verified': True})
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(publish.ATTESTATION_RETRY_SECONDS)
+
+    def test_release_attestation_rejects_nontransient_cli_failure(self):
+        failed = subprocess.CompletedProcess([], 1, stdout='', stderr='authentication failed')
+        with patch.object(publish.subprocess, 'run', return_value=failed) as run, patch.object(publish.time, 'sleep') as sleep, self.assertRaisesRegex(RuntimeError, 'authentication failed'):
+            publish.verify_release_attestation('v0.2.0')
+        run.assert_called_once()
+        sleep.assert_not_called()
 
     def test_release_lookup_finds_drafts_and_handles_pagination(self):
         draft = {'id': 123, 'tag_name': 'v0.2.0', 'draft': True, 'assets': []}
