@@ -12,6 +12,7 @@ import {qualifyAccountRecovery} from './account-recovery.mjs';
 import {qualifyGroups} from './groups.mjs';
 import {qualifyRestoration} from './recovery.mjs';
 import { newFederatedUser, organizationPrimary, primaryCannotMutate, signOut } from './oidc.mjs';
+import { navigateAfterEndpointReady } from './navigation.mjs';
 
 const base = process.env.BUSYSTACK_BROWSER_URL;
 assert.ok(base && new URL(base).protocol === 'https:' && ['localhost', 'app.busystack.test'].includes(new URL(base).hostname), 'Browser fixture must use isolated test-site HTTPS');
@@ -34,7 +35,7 @@ try {
   await cdp.send('WebAuthn.enable');
   const localAuthenticator = await cdp.send('WebAuthn.addVirtualAuthenticator', {options: {protocol: 'ctap2', transport: 'internal',
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}});
-  await page.goto(base + '/login');
+  await navigateAfterEndpointReady(page, base + '/login');
   await captureWorkflow(page,'sign-in');
   assert.equal(await page.locator('meta[name=csrf-token]').count(), 1);
   await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);

@@ -5,4 +5,5 @@ COPY package.json package-lock.json ./
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY *.mjs trust-and-run.sh ./
+RUN node --test navigation.test.mjs
 ENTRYPOINT ["bash", "/qualification/trust-and-run.sh"]
