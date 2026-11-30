@@ -187,21 +187,165 @@ class CalendarEdgeSemanticsTest {
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void narrowReportsKeepWallClockMovesAcrossDaylightSaving(boolean moveLater) {
-    String tzid = ";TZID=America/New_York";
     String from = moveLater ? "20260307T090000" : "20260308T090000";
     String to = moveLater ? "20260308T090000" : "20260307T090000";
-    var calendar =
-        admitRangeCalendar(
-            "VEVENT",
-            (event(null, "20260306T090000", "RRULE:FREQ=DAILY\r\nDURATION:PT30M\r\n")
-                    + event(tzid + ";RANGE=THISANDFUTURE:" + from, to, "DURATION:PT30M\r\n"))
-                .replace("DTSTART:", "DTSTART" + tzid + ":"));
     assertMovedOccurrence(
-        calendar,
+        newYorkDailyRange("20260306T090000", from, to),
         "VEVENT",
         range("2026-03-10T00:00:00Z", "2026-03-11T00:00:00Z"),
         range("2026-03-10T13:00:00Z", "2026-03-10T13:15:00Z"),
         "20260310T130000Z");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void narrowReportsKeepMovesBetweenDifferentOffsets(boolean moveLater) {
+    String replacement = moveLater ? "20261028T090000" : "20261026T090000";
+    var calendar = newYorkDailyRange("20261025T090000", "20261027T090000", replacement);
+    if (moveLater) {
+      assertMovedOccurrence(
+          calendar,
+          "VEVENT",
+          range("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"),
+          range("2026-11-01T14:05:00Z", "2026-11-01T14:15:00Z"),
+          "20261101T140000Z");
+    } else {
+      assertMovedOccurrence(
+          calendar,
+          "VEVENT",
+          range("2026-10-31T00:00:00Z", "2026-11-01T00:00:00Z"),
+          range("2026-10-31T13:05:00Z", "2026-10-31T13:15:00Z"),
+          "20261031T130000Z");
+    }
+  }
+
+  @Test
+  void narrowReportsKeepMovesOfOriginalStartsInASpringGap() {
+    assertMovedOccurrence(
+        newYorkDailyRange("20260306T023000", "20260307T023000", "20260307T030000"),
+        "VEVENT",
+        range("2026-03-08T00:00:00Z", "2026-03-09T00:00:00Z"),
+        range("2026-03-08T08:10:00Z", "2026-03-08T08:15:00Z"),
+        "20260308T080000Z");
+  }
+
+  private static CalendarContent.Parsed newYorkDailyRange(String start, String from, String to) {
+    String tzid = ";TZID=America/New_York";
+    return admitRangeCalendar(
+        "VEVENT",
+        (event(null, start, "RRULE:FREQ=DAILY\r\nDURATION:PT30M\r\n")
+                + event(tzid + ";RANGE=THISANDFUTURE:" + from, to, "DURATION:PT30M\r\n"))
+            .replace("DTSTART:", "DTSTART" + tzid + ":"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"UTC", "TZID", "floating"})
+  void shortSecondlyReportsIgnoreOffsetsOutsideTheMove(String dateTimeForm) {
+    String suffix = dateTimeForm.equals("UTC") ? "Z" : "";
+    String tzid = dateTimeForm.equals("TZID") ? ";TZID=America/New_York" : "";
+    var calendar =
+        admitRangeCalendar(
+            "VEVENT",
+            (event(null, "20260101T100000" + suffix, "RRULE:FREQ=SECONDLY\r\nDURATION:PT1S\r\n")
+                    + event(
+                        tzid + ";RANGE=THISANDFUTURE:20260101T100100" + suffix,
+                        "20260101T100101" + suffix,
+                        "DURATION:PT1S\r\n"))
+                .replace("DTSTART:", "DTSTART" + tzid + ":"));
+    var timezone =
+        FloatingTimezone.of(dateTimeForm.equals("floating") ? ZoneId.of("America/New_York") : UTC);
+    String hour = dateTimeForm.equals("UTC") ? "10" : "15";
+    String recurrenceHour = dateTimeForm.equals("TZID") ? "15" : "10";
+    assertShortReports(
+        calendar,
+        timezone,
+        range("2026-01-01T" + hour + ":02:00Z", "2026-01-01T" + hour + ":02:01Z"),
+        "20260101T" + recurrenceHour + "0200" + (dateTimeForm.equals("floating") ? "" : "Z"),
+        "20260101T" + recurrenceHour + "0159" + (dateTimeForm.equals("floating") ? "" : "Z"));
+  }
+
+  @Test
+  void shortSecondlyReportsIgnoreANearbyButUnreachedTransition() {
+    String tzid = ";TZID=America/New_York";
+    var calendar =
+        admitRangeCalendar(
+            "VEVENT",
+            (event(null, "20260308T015500", "RRULE:FREQ=SECONDLY\r\nDURATION:PT1S\r\n")
+                    + event(
+                        tzid + ";RANGE=THISANDFUTURE:20260308T015600",
+                        "20260308T015601",
+                        "DURATION:PT1S\r\n"))
+                .replace("DTSTART:", "DTSTART" + tzid + ":"));
+    assertShortReports(
+        calendar,
+        FloatingTimezone.of(UTC),
+        range("2026-03-08T06:58:00Z", "2026-03-08T06:58:01Z"),
+        "20260308T065800Z",
+        "20260308T065759Z");
+  }
+
+  @Test
+  void shortMinutelyReportsIgnoreAnOldDateLineTransition() {
+    String timezone =
+        """
+        BEGIN:VTIMEZONE
+        TZID:Example/DateLine
+        BEGIN:STANDARD
+        DTSTART:20111230T000000
+        TZOFFSETFROM:-1000
+        TZOFFSETTO:+1400
+        END:STANDARD
+        END:VTIMEZONE
+        """
+            .replace("\n", "\r\n");
+    String tzid = ";TZID=Example/DateLine";
+    var calendar =
+        admitRangeCalendar(
+            "VEVENT",
+            timezone
+                + (event(null, "20260101T100000", "RRULE:FREQ=MINUTELY\r\nDURATION:PT1M\r\n")
+                        + event(
+                            tzid + ";RANGE=THISANDFUTURE:20260101T100100",
+                            "20260101T100200",
+                            "DURATION:PT1M\r\n"))
+                    .replace("DTSTART:", "DTSTART" + tzid + ":"));
+    assertShortReports(
+        calendar,
+        FloatingTimezone.of(UTC),
+        range("2025-12-31T20:04:00Z", "2025-12-31T20:05:00Z"),
+        "20251231T200400Z",
+        "20251231T200300Z");
+  }
+
+  private static void assertShortReports(
+      CalendarContent.Parsed calendar,
+      FloatingTimezone timezone,
+      TimeRange window,
+      String start,
+      String recurrenceId) {
+    var limits = QueryLimits.defaults();
+    var filter =
+        component(
+            "VCALENDAR",
+            null,
+            List.of(),
+            List.of(component("VEVENT", window, List.of(), List.of())));
+    assertAll(
+        () -> assertThat(new CalendarQuery(limits).matches(calendar, filter, timezone)).isTrue(),
+        () -> {
+          var expanded =
+              new CalendarRecurrence(limits).expand(calendar, window, timezone).getComponents();
+          assertThat(expanded).hasSize(1);
+          assertThat(expanded.getFirst().getRequiredProperty("DTSTART").getValue())
+              .isEqualTo(start);
+          assertThat(expanded.getFirst().getRequiredProperty("RECURRENCE-ID").getValue())
+              .isEqualTo(recurrenceId);
+        },
+        () ->
+            assertThat(new CalendarFreeBusy(limits).query(List.of(calendar), window, timezone))
+                .containsExactly(
+                    new CalendarFreeBusy.BusyPeriod(
+                        window.start(), window.end(), CalendarFreeBusy.BusyType.BUSY)));
   }
 
   private static CalendarContent.Parsed admitRangeCalendar(String type, String components) {

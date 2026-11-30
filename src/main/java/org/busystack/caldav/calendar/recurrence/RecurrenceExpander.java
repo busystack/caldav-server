@@ -5,6 +5,7 @@ import static net.fortuna.ical4j.model.Property.*;
 import java.time.*;
 import java.time.Duration;
 import java.time.temporal.*;
+import java.time.zone.ZoneRules;
 import java.util.*;
 import net.fortuna.ical4j.model.*;
 import net.fortuna.ical4j.model.property.*;
@@ -16,6 +17,9 @@ import org.busystack.caldav.calendar.query.*;
  * bounds.
  */
 public final class RecurrenceExpander {
+  private static final Duration MAX_OFFSET_CHANGE =
+      Duration.ofSeconds(ZoneOffset.MAX.getTotalSeconds() - ZoneOffset.MIN.getTotalSeconds());
+
   private final WorkBudget budget;
 
   public RecurrenceExpander(WorkBudget budget) {
@@ -106,7 +110,7 @@ public final class RecurrenceExpander {
     ranges.sort(
         Comparator.comparing(
             c -> TemporalSupport.instant(TemporalSupport.date(c, RECURRENCE_ID), zone)));
-    SearchPadding padding = padding(parsed, master, ranges, seed, zone, includeAlarms);
+    SearchPadding padding = padding(parsed, master, ranges, seed, zone, requested, includeAlarms);
     Instant first =
         requested.start() == null
             ? TemporalSupport.instant(seed, zone)
@@ -126,9 +130,6 @@ public final class RecurrenceExpander {
     if (floatingEnd != null && last.isAfter(floatingEnd)) throw QueryException.limit();
     for (var bound : parsed.zoneCoverage().values())
       if (last.isAfter(bound)) throw QueryException.limit();
-    Temporal[] bounds = ruleBounds(first, last, seed, zone);
-    Temporal nativeFirst = bounds[0];
-    Temporal nativeLast = bounds[1];
     var dates = new LinkedHashMap<Object, Temporal>();
     dates.put(key(seed, seed, zone), seed);
     var periodEnds = new HashMap<Object, Temporal>();
@@ -166,6 +167,9 @@ public final class RecurrenceExpander {
           QueryException.Kind.INVALID_DATA, "Multiple RRULE recurrence sets are undefined");
     for (var property : searchRules ? master.getProperties(RRULE) : List.<Property>of()) {
       Recur<?> original = ((RRule<?>) property).getRecur();
+      Temporal[] bounds = ruleBounds(first, last, seed, zone, padding.includeGapAliases());
+      Temporal nativeFirst = bounds[0];
+      Temporal nativeLast = bounds[1];
       Temporal localSeed = nativeRange(TemporalSupport.instant(seed, zone), seed, zone);
       if (seed instanceof LocalDateTime || seed instanceof LocalDate) localSeed = seed;
       Temporal lower = original.getCount() > 0 ? localSeed : nativeFirst;
@@ -338,14 +342,25 @@ public final class RecurrenceExpander {
     };
   }
 
-  private Temporal[] ruleBounds(Instant first, Instant last, Temporal seed, ZoneId floating) {
+  private Temporal[] ruleBounds(
+      Instant first, Instant last, Temporal seed, ZoneId floating, boolean includeGapAliases) {
     var rules = seriesZone(seed, floating).getRules();
     int smallest = rules.getOffset(first).getTotalSeconds(), largest = smallest;
-    var transition = rules.nextTransition(first.minusNanos(1));
+    Instant scanStart = includeGapAliases ? first.minus(MAX_OFFSET_CHANGE) : first;
+    var transition = rules.nextTransition(scanStart.minusNanos(1));
     while (transition != null && !transition.getInstant().isAfter(last)) {
       budget.charge(1);
-      smallest = Math.min(smallest, transition.getOffsetAfter().getTotalSeconds());
-      largest = Math.max(largest, transition.getOffsetAfter().getTotalSeconds());
+      if (!transition.getInstant().isBefore(first)) {
+        smallest = Math.min(smallest, transition.getOffsetAfter().getTotalSeconds());
+        largest = Math.max(largest, transition.getOffsetAfter().getTotalSeconds());
+      }
+      // A rule can generate a nonexistent local start that resolves into the search window.
+      if (includeGapAliases
+          && transition.isGap()
+          && transition.getInstant().plus(transition.getDuration()).isAfter(first)) {
+        smallest = Math.min(smallest, transition.getOffsetBefore().getTotalSeconds());
+        largest = Math.max(largest, transition.getOffsetBefore().getTotalSeconds());
+      }
       transition = rules.nextTransition(transition.getInstant());
     }
     // Across an overlap, local start/end can run backwards. Search a conservative local
@@ -432,7 +447,7 @@ public final class RecurrenceExpander {
         : new RangeShift(difference, true);
   }
 
-  private record SearchPadding(Duration before, Duration after) {}
+  private record SearchPadding(Duration before, Duration after, boolean includeGapAliases) {}
 
   private SearchPadding padding(
       CalendarContent.Parsed parsed,
@@ -440,11 +455,13 @@ public final class RecurrenceExpander {
       List<Component> ranges,
       Temporal seed,
       ZoneId zone,
+      TimeRange requested,
       boolean includeAlarms) {
     Duration before = occurrenceExtent(parsed, master, seed, zone, includeAlarms);
     Duration after = before;
-    Duration offsetSpan = null;
     ZoneId seriesZone = seriesZone(seed, zone);
+    var rules = seriesZone.getRules();
+    boolean includeGapAliases = false;
     // Single-instance overrides are emitted separately. Only these templates affect rule dates.
     for (Component range : ranges) {
       Temporal start = TemporalSupport.date(range, DTSTART);
@@ -457,35 +474,90 @@ public final class RecurrenceExpander {
         shift = new RangeShift(Duration.between(rid, start), true);
       else if (start != null) shift = zonedShift(rid, start, seriesZone, zone);
 
-      Duration variation = Duration.ZERO;
-      if (shift.wallClock() && !shift.amount().isZero()) {
-        if (offsetSpan == null) offsetSpan = offsetSpan(seriesZone);
-        variation = offsetSpan;
-      }
       // A moved instance can overlap the query by its full extent beyond its shifted start.
-      before = max(before, extent.plus(max(Duration.ZERO, shift.amount().plus(variation))));
-      after = max(after, extent.plus(max(Duration.ZERO, shift.amount().negated().plus(variation))));
+      before = max(before, extent.plus(max(Duration.ZERO, shift.amount())));
+      after = max(after, extent.plus(max(Duration.ZERO, shift.amount().negated())));
+      if (shift.wallClock() && !shift.amount().isZero() && !rules.isFixedOffset()) {
+        includeGapAliases = true;
+        Instant first = requested.start() == null ? null : requested.start().minus(extent);
+        Instant last = requested.end() == null ? null : requested.end().plus(extent);
+        if (first != null) {
+          Instant bound = wallMoveBound(rules, first, last, shift.amount(), true);
+          before = max(before, Duration.between(bound, requested.start()));
+        }
+        if (last != null) {
+          Instant bound = wallMoveBound(rules, first, last, shift.amount(), false);
+          after = max(after, Duration.between(requested.end(), bound));
+        }
+      }
     }
-    return new SearchPadding(before, after);
+    return new SearchPadding(before, after, includeGapAliases);
   }
 
-  private Duration offsetSpan(ZoneId zone) {
-    var rules = zone.getRules();
-    if (rules.isFixedOffset()) return Duration.ZERO;
-    // A wall-clock move's elapsed displacement differs by the offsets at its two ends.
-    var offsets = new IntSummaryStatistics();
-    offsets.accept(rules.getOffset(Instant.EPOCH).getTotalSeconds());
-    for (var transition : rules.getTransitions()) {
-      budget.charge(1);
-      offsets.accept(transition.getOffsetBefore().getTotalSeconds());
-      offsets.accept(transition.getOffsetAfter().getTotalSeconds());
+  private Instant wallMoveBound(
+      ZoneRules rules, Instant first, Instant last, Duration shift, boolean lower) {
+    // Elapsed displacement is the wall-clock shift plus the original offset minus the shifted
+    // offset. A start outside the nominal bound can enter the window only near this edge.
+    Instant edge = lower ? first : last;
+    Instant targetFirst = lower ? first : edge.minus(MAX_OFFSET_CHANGE);
+    Instant targetLast = lower ? edge.plus(MAX_OFFSET_CHANGE) : last;
+    if (first != null && first.isAfter(targetFirst)) targetFirst = first;
+    if (last != null && last.isBefore(targetLast)) targetLast = last;
+
+    LocalDateTime originalWallBound =
+        offsetPeriods(rules, targetFirst, targetLast).stream()
+            .map(p -> LocalDateTime.ofInstant(lower ? p.first() : p.last(), p.offset()))
+            .min(lower ? Comparator.naturalOrder() : Comparator.reverseOrder())
+            .orElseThrow()
+            .minus(shift);
+    Instant nominal = edge.minus(shift);
+    Instant sourceFirst = lower ? nominal.minus(MAX_OFFSET_CHANGE) : nominal;
+    Instant sourceLast = lower ? nominal : nominal.plus(MAX_OFFSET_CHANGE);
+    Instant bound = nominal;
+    for (var period : offsetPeriods(rules, sourceFirst, sourceLast)) {
+      Instant candidate = originalWallBound.toInstant(period.offset());
+      // Intersect the inverse wall-clock bound with each offset's own period of validity.
+      if (lower) {
+        if (candidate.isBefore(period.first())) candidate = period.first();
+        if (!candidate.isAfter(period.last()) && candidate.isBefore(bound)) bound = candidate;
+      } else {
+        if (candidate.isAfter(period.last())) candidate = period.last();
+        if (!candidate.isBefore(period.first()) && candidate.isAfter(bound)) bound = candidate;
+      }
     }
-    for (var rule : rules.getTransitionRules()) {
+    return bound;
+  }
+
+  private record OffsetPeriod(Instant first, Instant last, ZoneOffset offset) {}
+
+  private List<OffsetPeriod> offsetPeriods(ZoneRules rules, Instant first, Instant last) {
+    List<OffsetPeriod> periods = new ArrayList<>();
+    Instant periodStart = first;
+    ZoneOffset offset = rules.getOffset(first);
+    var transition = rules.nextTransition(first.minus(MAX_OFFSET_CHANGE).minusNanos(1));
+    while (transition != null && !transition.getInstant().isAfter(last)) {
       budget.charge(1);
-      offsets.accept(rule.getOffsetBefore().getTotalSeconds());
-      offsets.accept(rule.getOffsetAfter().getTotalSeconds());
+      Instant onset = transition.getInstant();
+      if (onset.isAfter(first)) {
+        periods.add(new OffsetPeriod(periodStart, onset.minusNanos(1), offset));
+        periodStart = onset;
+        offset = transition.getOffsetAfter();
+      }
+      // Java resolves gap inputs with the pre-transition offset, even though their instants
+      // follow the transition. Include that wall-clock interpretation only where it can occur.
+      if (transition.isGap()) {
+        Instant gapEnd = onset.plus(transition.getDuration()).minusNanos(1);
+        if (!gapEnd.isBefore(first))
+          periods.add(
+              new OffsetPeriod(
+                  onset.isBefore(first) ? first : onset,
+                  gapEnd.isAfter(last) ? last : gapEnd,
+                  transition.getOffsetBefore()));
+      }
+      transition = rules.nextTransition(onset);
     }
-    return Duration.ofSeconds(offsets.getMax() - offsets.getMin());
+    periods.add(new OffsetPeriod(periodStart, last, offset));
+    return periods;
   }
 
   private static Duration occurrenceExtent(
@@ -551,7 +623,7 @@ public final class RecurrenceExpander {
       // by at most their 36h span, including custom VTIMEZONE definitions.
       return Duration.ofDays(Math.abs(duration.days()))
           .plus(duration.clock().abs())
-          .plus(duration.days() == 0 ? Duration.ZERO : Duration.ofHours(36));
+          .plus(duration.days() == 0 ? Duration.ZERO : MAX_OFFSET_CHANGE);
     } catch (ArithmeticException ex) {
       throw QueryException.limit();
     }
