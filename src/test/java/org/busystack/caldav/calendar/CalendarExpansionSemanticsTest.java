@@ -85,7 +85,8 @@ class CalendarExpansionSemanticsTest {
     var parsed =
         parse(
             "VEVENT",
-            "DTSTART;TZID=America/New_York:20260308T120000\r\nX-PERIOD;VALUE=PERIOD;TZID=America/New_York:20260307T120000/PT24H\r\n");
+            "DTSTART;TZID=America/New_York:20260308T120000\r\n"
+                + "X-PERIOD;VALUE=PERIOD;TZID=America/New_York:20260307T120000/PT24H,20260307T120000/+pt24h\r\n");
     var expanded =
         new CalendarRecurrence(QueryLimits.defaults())
             .expand(
@@ -93,7 +94,8 @@ class CalendarExpansionSemanticsTest {
                 range("2026-03-08T00:00:00Z", "2026-03-09T00:00:00Z"),
                 FloatingTimezone.of(UTC));
     assertThat(expanded.toString())
-        .contains("X-PERIOD;VALUE=PERIOD:20260307T170000Z/20260308T170000Z")
+        .contains(
+            "X-PERIOD;VALUE=PERIOD:20260307T170000Z/20260308T170000Z,20260307T170000Z/20260308T170000Z")
         .doesNotContain("TZID=");
   }
 

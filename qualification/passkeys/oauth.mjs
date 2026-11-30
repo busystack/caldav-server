@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {randomBytes, createHash} from 'node:crypto';
 import {call, json} from './transport.mjs';
+import {captureWorkflow} from './portal-helpers.mjs';
 
 export async function qualifyOAuth(page, base, privateValues, administratorPage = page, options = {}) {
   const clientId = options.clientId || 'browser-native-qualification';
@@ -46,6 +47,7 @@ export async function qualifyOAuth(page, base, privateValues, administratorPage 
       const headings = await page.locator('h1').allInnerTexts();
       throw new Error(`Consent page unavailable: status=${authorizationPage.status()}, path=${new URL(page.url()).pathname}, headings=${JSON.stringify(headings)}`);
     }
+    await captureWorkflow(page,'oauth-consent');
     const consentState = await page.locator('form').filter({has: page.getByRole('button', {name: 'Authorize application', exact: true})}).locator('input[name=state]').inputValue();
     privateValues.push(consentState);
     const missingCsrf = await page.evaluate(async values => (await fetch(values.target, {
@@ -91,7 +93,8 @@ export async function qualifyOAuth(page, base, privateValues, administratorPage 
     }
     await page.goto(base + '/oauth-grants');
     const grant = page.locator('tbody tr').filter({hasText: clientId});
-    await Promise.all([page.waitForURL(base + '/oauth-grants'), grant.getByRole('button', {name: 'Revoke access', exact: true}).click()]);
+    await grant.getByRole('link', {name: 'Revoke access', exact: true}).click();
+  await Promise.all([page.waitForURL(base + '/oauth-grants'), page.getByRole('button', {name: 'Revoke app access', exact: true}).click()]);
     assert.equal((await call(base, '/dav/missing', {headers: {Authorization: 'Bearer ' + current.access_token}})).status, 401);
     const revokedRefresh = await call(base, '/oauth2/token', {method: 'POST', form: {
       grant_type: 'refresh_token', client_id: clientId, refresh_token: current.refresh_token

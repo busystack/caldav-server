@@ -1,7 +1,11 @@
+import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
+import {qualifyImportProcessInterruption} from './portability-crash.mjs';
+import {qualifyPersonalPortal,qualifyPortalPresentation} from './portal.mjs';
+import {createCollection, openCollection, captureWorkflow} from './portal-helpers.mjs';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { qualifyOAuth } from './oauth.mjs';
 import { qualifyDavCredentials } from './dav-credentials.mjs';
 import {qualifyAccountRecovery} from './account-recovery.mjs';
@@ -31,10 +35,11 @@ try {
   const localAuthenticator = await cdp.send('WebAuthn.addVirtualAuthenticator', {options: {protocol: 'ctap2', transport: 'internal',
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}});
   await page.goto(base + '/login');
+  await captureWorkflow(page,'sign-in');
   assert.equal(await page.locator('meta[name=csrf-token]').count(), 1);
   await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);
   await page.locator('input[name=password]').fill(password);
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+  await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
   const passwordSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
   assert.ok(passwordSession);
   privateValues.push(passwordSession);
@@ -47,20 +52,26 @@ try {
   }, prefix + '/collections');
   assert.equal(passwordOnly, 403, 'Password alone must not authorize account mutations');
   await page.goto(base + '/security/passkeys');
-  await page.getByRole('button', {name: 'Register passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: 'Passkey registered.'}).waitFor();
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify passkey to complete MFA', exact: true}).click()]);
+  await page.getByRole('button', {name: 'Create passkey', exact: true}).click();
+  await page.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
+  await verifyPasskey(page,base);
   const mfaSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
   if (mfaSession) privateValues.push(mfaSession);
   assert.ok(mfaSession && mfaSession !== passwordSession, 'Passkey authentication must rotate session ID');
-  const collectionForm = page.locator(`form[action="${prefix}/collections"]`);
-  await collectionForm.locator('input[name=name]').fill('Browser-qualified tasks');
-  await collectionForm.locator('select[name=component]').selectOption('VTODO');
-  await Promise.all([page.waitForURL(base + '/'), collectionForm.locator('button').click()]);
-  const createdCollection = page.locator('li').filter({has: page.getByText('Browser-qualified tasks', {exact: true})});
-  await createdCollection.waitFor();
-  assert.ok((await createdCollection.innerText()).includes('VTODO'), 'The created collection must actually advertise VTODO');
+  await createCollection(page,base,'Browser-qualified tasks','VTODO');
   console.log('PASSWORD_PLUS_WEBAUTHN_AND_MUTATION_PASSED');
+  const localPortal=await qualifyPersonalPortal(page,base,privateValues,process.env.BUSYSTACK_BROWSER_USERNAME);
+  if (process.env.BUSYSTACK_GNOME_ONLY !== 'true') await qualifyPortalPresentation(page,base,localPortal,true);
+  if (process.env.BUSYSTACK_GNOME_EXCHANGE) {
+    writeFileSync(process.env.BUSYSTACK_GNOME_EXCHANGE, JSON.stringify({address:localPortal.address,connectionAddress:localPortal.gnomeAddress,
+      name:localPortal.name, username:process.env.BUSYSTACK_BROWSER_USERNAME, credential:localPortal.device.credential}));
+    console.log('READY_GNOME');
+    await waitFor('GNOME_VERIFIED');
+  }
+  if (process.env.BUSYSTACK_GNOME_ONLY === 'true') {
+    console.log('NATIVE_CONNECTION_SETUP_ONLY_PASSED');
+  } else {
+  if (process.env.BUSYSTACK_PORTABILITY_CRASH === 'true') await qualifyImportProcessInterruption(page,base,waitFor);
   if (process.env.BUSYSTACK_BROWSER_GROUPS === 'true') await qualifyGroups(page, base, privateValues);
   const administratorPage = page;
   let activeCdp = cdp;
@@ -76,6 +87,8 @@ try {
     activeAuthenticatorId = federated.authenticatorId;
     currentUsername = process.env.BUSYSTACK_FEDERATED_USERNAME;
     collectionName = 'Federated browser-qualified tasks';
+    const externalPortal=await qualifyPersonalPortal(page,base,privateValues,currentUsername,'external');
+    await qualifyPortalPresentation(page,base,externalPortal,false,'external');
   }
   await qualifyAccountRecovery({page, base, privateValues, administratorPage, username: currentUsername,
     cdp: activeCdp, authenticatorId: activeAuthenticatorId});
@@ -90,7 +103,7 @@ try {
   console.log('READY_RESTART');
   await waitFor('RESTARTED');
   await page.goto(base + '/');
-  await page.getByRole('heading', {name: 'BusyStack account', exact: true}).waitFor();
+  await page.getByRole('heading', {name: 'Overview'}).waitFor();
   assert.equal((await context.cookies()).find(value => value.name === 'JSESSIONID')?.value, persistentCookie,
     'A persisted browser session must survive the application restart');
   console.log('PERSISTED_BROWSER_SESSION_AFTER_RESTART_PASSED');
@@ -99,16 +112,17 @@ try {
     await organizationPrimary(page, base, privateValues);
     await primaryCannotMutate(page, base);
   } else {
+  await signOut(page,base);
   await page.goto(base + '/login');
   await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);
   const currentPassword = process.env.BUSYSTACK_BROWSER_RESTORE === 'true' ? readFileSync(process.env.BUSYSTACK_BROWSER_RECOVERY_PASSWORD_FILE, 'utf8').trimEnd() : password;
   privateValues.push(currentPassword);
   await page.locator('input[name=password]').fill(currentPassword);
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+  await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
   }
   await page.goto(base + '/login');
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify passkey', exact: true}).click()]);
-  await page.locator('li').getByText(collectionName, {exact: true}).waitFor();
+  await verifyPasskey(page,base);
+  await openCollection(page,base,collectionName);
   console.log('PERSISTED_PASSKEY_AFTER_RESTART_PASSED');
   console.log('READY_DISABLE');
   await waitFor('DISABLED');
@@ -116,9 +130,9 @@ try {
   assert.equal(disabled.status(), 403);
   // Existing sessions and independent passkey authentication must both reject disabled users.
   await page.goto(base + '/login');
-  await page.getByRole('button', {name: 'Verify passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: '(401)'}).waitFor();
+  await assertRejectedPasskey(page,base);
   console.log('DISABLED_SESSION_AND_PASSKEY_PASSED');
+  }
 } catch (error) {
   let diagnostic = String(error.stack || error);
   for (const value of privateValues) diagnostic = diagnostic.replaceAll(value, '[redacted]');

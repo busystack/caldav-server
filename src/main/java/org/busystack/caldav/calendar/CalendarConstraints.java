@@ -24,27 +24,44 @@ public final class CalendarConstraints {
     for (Component component : calendar.getComponents()) validate(component, null, lexical);
   }
 
+  static void validateRecurrenceIdentity(Temporal start, Temporal identity) {
+    sameType(start, identity);
+    sameLocalForm(start, identity);
+  }
+
   private static void validate(
       Component component, Component parent, Map<Property, String> lexical) {
     Temporal start = TemporalSupport.date(component, Property.DTSTART);
     boolean event = component.getName().equals(Component.VEVENT);
     boolean task = component.getName().equals(Component.VTODO);
+    boolean journal = component.getName().equals(Component.VJOURNAL);
+    if (journal) JournalConstraints.validate(component, start);
     if (event && start == null) invalid(); // METHOD is prohibited for stored calendar objects.
     if (event || task) {
       Temporal end = TemporalSupport.date(component, event ? Property.DTEND : Property.DUE);
       Property duration = component.getProperty(Property.DURATION).orElse(null);
-      if (duration != null && (end != null || start == null)) invalid();
-      if (end != null && start != null) {
-        sameType(start, end);
-        if (compare(start, end) >= 0) invalid();
-      }
+      // RFC 10051 §11.1 permits duration-only tasks; events still require DTSTART.
+      if (duration != null && (end != null || event && start == null)) invalid();
+      if (start != null)
+        // §3.8.2.2 applies to every DTEND; §3.6.1 does not give it the
+        // singleton restriction used for the preceding property group.
+        for (var property : component.getProperties(event ? Property.DTEND : Property.DUE)) {
+          Temporal value = ((DateProperty<?>) property).getDate();
+          sameType(start, value);
+          sameLocalForm(start, value);
+          if (compare(start, value) >= 0) invalid();
+        }
       if (duration != null) {
         String value = lexical.getOrDefault(duration, duration.getValue());
         positiveDuration(value);
         if (start instanceof LocalDate && value.toUpperCase(Locale.ROOT).contains("T")) invalid();
       }
+    }
+    if (event || task || journal) {
       Temporal id = TemporalSupport.date(component, Property.RECURRENCE_ID);
-      if (id != null && start != null) sameType(start, id);
+      if (id != null && start != null) {
+        validateRecurrenceIdentity(start, id);
+      }
       for (String name : List.of(Property.RDATE, Property.EXDATE))
         for (var property : component.getProperties(name)) {
           if (property instanceof RDate<?> date && date.getPeriods().isPresent()) {
@@ -59,7 +76,43 @@ public final class CalendarConstraints {
     }
     for (var property : component.getProperties()) {
       String name = property.getName();
-      if (Set.of(Property.COMPLETED, Property.PERCENT_COMPLETE).contains(name) && !task) invalid();
+      if (name.equals("ESTIMATED-DURATION")) {
+        if (!task) invalid();
+        positiveDuration(lexical.getOrDefault(property, property.getValue()));
+      }
+      if (name.equals("TASK-MODE") && (!task || !property.getValue().matches("[A-Za-z0-9-]+")))
+        invalid();
+      // RFC 10051 §§8,10.2–3: these registered properties have defined
+      // placement and syntax even though the upstream validators are empty.
+      if (name.equals("REASON")
+          && (!Set.of("VSTATUS", "PARTICIPANT").contains(component.getName())
+              || !java.net
+                  .URI
+                  .create(lexical.getOrDefault(property, property.getValue()))
+                  .isAbsolute())) invalid();
+      if (name.equals("SUBSTATE")
+          && (!component.getName().equals("VSTATUS")
+              || !property.getValue().matches("[A-Za-z0-9-]+"))) invalid();
+      // RFC 5545 §3.8.4.1 forbids participation/identity parameters on
+      // alarm and free/busy attendees; a plain alarm delivery address is valid.
+      if (Property.ATTENDEE.equals(name)
+          && Set.of(Component.VALARM, Component.VFREEBUSY).contains(component.getName()))
+        for (String parameter :
+            List.of(
+                "CUTYPE",
+                "MEMBER",
+                "ROLE",
+                "PARTSTAT",
+                "RSVP",
+                "DELEGATED-TO",
+                "DELEGATED-FROM",
+                "SENT-BY",
+                "CN",
+                "DIR")) if (property.getParameter(parameter).isPresent()) invalid();
+      if (Property.COMPLETED.equals(name) && !task) invalid();
+      if (Property.PERCENT_COMPLETE.equals(name)
+          && !task
+          && !component.getName().equals("PARTICIPANT")) invalid();
       if (Set.of(Property.ACTION, Property.TRIGGER, Property.REPEAT).contains(name)
           && !component.getName().equals(Component.VALARM)) invalid();
       if (property instanceof Geo geo
@@ -77,6 +130,19 @@ public final class CalendarConstraints {
       }
     }
     if (component.getName().equals(Component.VALARM)) alarm(component, parent, lexical);
+    if (component.getName().equals("PARTICIPANT"))
+      for (String name : List.of("REASON", Property.PERCENT_COMPLETE))
+        if (component.getProperties(name).size() > 1) invalid();
+    if (component.getName().equals("VSTATUS")) {
+      if (parent == null
+          || parent.getProperties(Property.STATUS).size() != 1
+          || component.getProperties(Property.STATUS).size() != 1) invalid();
+      for (String name :
+          List.of(Property.DESCRIPTION, Property.DTSTAMP, "REASON", "SUBSTATE", Property.SUMMARY))
+        if (component.getProperties(name).size() > 1) invalid();
+      // The official VStatus model has no validators yet; validate its original properties.
+      for (var property : component.getProperties()) if (property.validate().hasErrors()) invalid();
+    }
     if (component instanceof ComponentContainer<?> children)
       for (Component child : children.getComponents()) validate(child, component, lexical);
   }
@@ -172,6 +238,12 @@ public final class CalendarConstraints {
 
   private static void sameType(Temporal first, Temporal second) {
     if ((first instanceof LocalDate) != (second instanceof LocalDate)) invalid();
+  }
+
+  private static void sameLocalForm(Temporal first, Temporal second) {
+    // RFC 5545 §§3.8.2.2–3,3.8.4.4: the plain local (floating)
+    // form is required if and only if DTSTART uses that form.
+    if ((first instanceof LocalDateTime) != (second instanceof LocalDateTime)) invalid();
   }
 
   /** Floating and absolute DATE-TIMEs cannot be ordered without collection timezone context. */

@@ -30,7 +30,6 @@ import org.springframework.security.oauth2.server.authorization.token.Delegating
 import org.springframework.security.oauth2.server.authorization.token.OAuth2AccessTokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -117,7 +116,9 @@ public class OAuthConfiguration {
       JdbcTemplate jdbc,
       PlatformTransactionManager transactions,
       org.busystack.caldav.security.session.SessionSecurity sessions,
-      AccountService accounts)
+      AccountService accounts,
+      org.busystack.caldav.security.session.BrowserSession browserSessions,
+      org.busystack.caldav.security.AuthenticationJourney journey)
       throws Exception {
     http.oauth2AuthorizationServer(
             server -> {
@@ -223,11 +224,11 @@ public class OAuthConfiguration {
                                       })));
             })
         .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+        .requestCache(cache -> cache.disable())
         .exceptionHandling(
             exceptions ->
                 exceptions.defaultAuthenticationEntryPointFor(
-                    new LoginUrlAuthenticationEntryPoint("/login"),
-                    new MediaTypeRequestMatcher(MediaType.TEXT_HTML)));
+                    journey::loginRequired, new MediaTypeRequestMatcher(MediaType.TEXT_HTML)));
     // Before client authentication replaces a browser principal with the public client's identity.
     http.addFilterAfter(
         new ActiveAccountFilter(accounts),
@@ -236,7 +237,7 @@ public class OAuthConfiguration {
         new org.busystack.caldav.security.session.SessionEpochFilter(sessions),
         org.springframework.security.web.context.SecurityContextHolderFilter.class);
     http.addFilterBefore(
-        new RecentMfaAuthorizationFilter(),
+        new RecentMfaAuthorizationFilter(browserSessions, journey),
         org.springframework.security.web.authentication.logout.LogoutFilter.class);
     // Framework CSRF protection for the cookie-authenticated consent form. Token exchanges
     // retain the authorization server's protocol authentication and do not require a cookie.

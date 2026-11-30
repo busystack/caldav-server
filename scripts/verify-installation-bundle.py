@@ -186,7 +186,8 @@ def main():
             with tarfile.open(assets / manifest['deployment']['name']) as archive:
                 archive.extractall(directory, filter='data')
             extracted = directory / ('caldav-server-' + manifest['version'] + '-deploy')
-            assert not (extracted / 'src').exists() and not (extracted / 'pom.xml').exists()
+            # The operator documentation links to pom.xml as dependency/build metadata.
+            assert not (extracted / 'src').exists()
             assert 'build:' not in (extracted / 'compose.yaml').read_text()
             assert image in (extracted / 'compose.yaml').read_text()
             # Reuse established procedure assertions while resolving every deployment path

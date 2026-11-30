@@ -1,4 +1,5 @@
 """Isolated multi-version release and source/controller provenance regressions."""
+import argparse
 import copy
 from contextlib import contextmanager, ExitStack
 import hashlib
@@ -34,6 +35,8 @@ candidate = load('release-candidate')
 bundle = load('release-bundle')
 builder = load('build-image')
 integrity = load('verify-dependency-integrity')
+installation = load('verify-installation-bundle')
+operations = load('verify-operations')
 SHA = 'a' * 40
 VERSIONS = ('0.1.0', '0.2.0', '1.0.0')
 CLIENTS = ('thunderbird-system-vancouver', 'thunderbird-explicit-vancouver', 'thunderbird-explicit-berlin', 'gnome-vancouver')
@@ -74,7 +77,7 @@ def fixture(version='0.1.0'):
         root.mkdir()
         git(root, 'init', '--quiet', '--initial-branch=main')
         paths = ['pom.xml', 'Dockerfile', 'compose.yaml', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES',
-                 'scripts/init-db.sh', 'scripts/backup.sh', 'scripts/restore.sh', *bundle.OPERATOR_DOCUMENTS]
+                 'scripts/init-db.sh', 'scripts/backup.sh', 'scripts/restore.sh', 'scripts/initialize.sh', *bundle.OPERATOR_DOCUMENTS, *bundle.SCREENSHOTS]
         for base in ('deployment', 'licenses', 'src/main/resources/META-INF/licenses'):
             paths.extend(str(p.relative_to(ROOT)) for p in (ROOT / base).rglob('*') if p.is_file())
         for name in paths:
@@ -290,9 +293,52 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     self.assertIn(versions.jar_name(version), installation)
                     self.assertIn(versions.deployment_name(version), installation)
                     self.assertNotIn('@VERSION@', installation)
+                    operations = archive.extractfile(prefix + 'docs/operations.md').read().decode()
+                    self.assertIn('proxy_pass http://127.0.0.1:8080;', operations)
+                    self.assertNotIn('127.' + version + ':8080', operations)
                     self.assertIn(prefix + versions.receipt_path(version), archive.getnames())
                     self.assertFalse(any('website-handoff' in n or 'docs/development/' in n for n in archive.getnames()))
                 self.assertEqual(manifest['container']['localTestedImageId'], record['imageId'])
+
+    def test_installation_verifier_accepts_generated_bundle(self):
+        with fixture('0.2.0') as (directory, root, source, _):
+            assets = directory / 'assets'
+            manifest = bundle.build(source, 'sha256:' + '1' * 64, assets)
+            image = manifest['container']['image']
+            receipt = directory / 'installation.json'
+            with tarfile.open(assets / manifest['deployment']['name']) as archive:
+                self.assertIn('caldav-server-0.2.0-deploy/pom.xml', archive.getnames())
+            image_metadata = json.dumps([{'Architecture': 'amd64', 'Os': 'linux', 'Config': {'Labels': {
+                'org.opencontainers.image.version': manifest['version'],
+                'org.opencontainers.image.revision': manifest['sourceCommit'],
+            }}}]).encode()
+            with (
+                patch.object(sys, 'argv', ['verify-installation-bundle.py', '--assets', str(assets),
+                                           '--output', str(receipt)]),
+                patch.object(installation.subprocess, 'run'),
+                patch.object(installation.subprocess, 'check_output',
+                             side_effect=[image_metadata, manifest['jar']['sha256'] + '  application.jar']),
+                patch.object(installation, 'load', return_value=operations),
+                patch.object(operations, 'ROOT', root),
+                patch.object(operations, 'verify') as verify,
+                patch.object(installation, 'https_bundle_smoke'),
+                patch.object(installation, 'jar_smoke', return_value={'status': 'passed'}),
+            ):
+                installation.main()
+            self.assertEqual([(args.image, profile) for (args, profile), _ in verify.call_args_list],
+                             [(image, None), (image, '9')])
+            self.assertEqual(json.loads(receipt.read_text())['status'], 'passed')
+
+    def test_operations_accepts_image_only_options_for_both_profiles(self):
+        for profile in (None, '9'):
+            with (
+                self.subTest(profile=profile),
+                patch.object(operations, 'development_environment',
+                             side_effect=RuntimeError('Reached operations setup')) as setup,
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'Reached operations setup'):
+                    operations.verify(argparse.Namespace(image='test-image'), profile)
+                setup.assert_called_once_with('test-image')
 
     def test_snapshot_changes_and_missing_source_inputs_reject(self):
         with fixture() as (directory, root, source, record):
@@ -601,6 +647,48 @@ class PublicationGateTest(unittest.TestCase):
                 archive.writestr('BOOT-INF/classes/renamed/Ical4jZoneRulesBuilder.class', b'stale')
             with self.assertRaises(AssertionError):
                 integrity.inspect(jar, lock)
+
+
+class GuideIntegrityTest(unittest.TestCase):
+    def test_supporting_document_links_require_their_packaged_targets(self):
+        files = {'docs/operations.md': b'[Security](account-security.md)',
+                 'docs/account-security.md': b'Security instructions'}
+        bundle.validate_document_links(files)
+        files.pop('docs/account-security.md')
+        with self.assertRaisesRegex(AssertionError, 'Broken deployment document reference'):
+            bundle.validate_document_links(files)
+
+    def test_heading_anchors_match_document_headings_and_reject_missing_anchors(self):
+        files = {
+            'docs/start.md': b'[Relative](help.md#using-a-passkey) [Local](#use-a-password)\n## Use a password',
+            'docs/help.md': '## Using a passkey\n## Using a passkey\n## Setup & recovery'.encode(),
+        }
+        self.assertIn('using-a-passkey-1', bundle.heading_anchors(files['docs/help.md'].decode()))
+        bundle.validate_document_links(files)
+        files['docs/start.md'] += b'\n[Broken](help.md#gone)'
+        with self.assertRaisesRegex(AssertionError, 'Broken deployment document heading anchor'):
+            bundle.validate_document_links(files)
+
+    def test_missing_guide_missing_screenshot_and_broken_link_fail_validation(self):
+        files = {str(p.relative_to(ROOT)): p.read_bytes()
+                 for base in ('docs', 'deployment') for p in (ROOT / base).rglob('*') if p.is_file()}
+        version = versions.resolve(ROOT)
+        files['docs/GETTING_STARTED.md'] = files['docs/GETTING_STARTED.md'].replace(b'@VERSION@', version.encode())
+        receipt = versions.receipt_path(version)
+        files[receipt] = (ROOT / receipt).read_bytes()
+        bundle.validate_guide(files)
+        without_guide = files.copy()
+        without_guide.pop('docs/GETTING_STARTED.md')
+        with self.assertRaises(KeyError):
+            bundle.validate_guide(without_guide)
+        without_image = files.copy()
+        without_image.pop(bundle.SCREENSHOTS[0])
+        with self.assertRaisesRegex(AssertionError, 'Missing guide screenshot'):
+            bundle.validate_guide(without_image)
+        broken = files.copy()
+        broken['docs/GETTING_STARTED.md'] += b'\n[Missing supporting document](missing-guide.md)\n'
+        with self.assertRaisesRegex(AssertionError, 'Broken guide reference'):
+            bundle.validate_guide(broken)
 
 
 if __name__ == '__main__':

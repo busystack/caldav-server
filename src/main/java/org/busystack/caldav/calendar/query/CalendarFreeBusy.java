@@ -111,6 +111,7 @@ public final class CalendarFreeBusy {
           }
         }
       }
+      java.lang.ref.Reference.reachabilityFence(source);
     }
     var result = new ArrayList<BusyPeriod>();
     for (BusyType type : BusyType.values()) {

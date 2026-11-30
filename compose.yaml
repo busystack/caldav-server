@@ -53,7 +53,7 @@ services:
       - '127.0.0.1:${BUSYSTACK_HTTP_PORT:-8080}:8080'
     read_only: true
     tmpfs:
-      - /tmp:rw,nosuid,nodev,noexec,size=128m,uid=10001,gid=10001
+      - /tmp:rw,nosuid,nodev,noexec,size=384m,uid=10001,gid=10001
     cap_drop:
       - ALL
     security_opt:
@@ -76,6 +76,17 @@ services:
       timeout: 5s
       start_period: 60s
       retries: 5
+
+  initialization:
+    profiles: [operator]
+    extends:
+      service: application
+    command: [--spring.main.web-application-type=none, --spring.main.banner-mode=off, --logging.level.root=OFF]
+    ports: !override []
+    restart: "no"
+    # Operator output must never enter the deployment's container log driver.
+    logging:
+      driver: none
 
 volumes:
   database:

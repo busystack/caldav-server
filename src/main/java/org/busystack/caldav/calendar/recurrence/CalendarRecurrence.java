@@ -28,12 +28,14 @@ public final class CalendarRecurrence {
     finite(range);
     var result = CalendarReports.copy(parsed);
     var components = new ArrayList<net.fortuna.ical4j.model.component.CalendarComponent>();
-    var zones = new HashMap<String, FloatingTimezone>();
     for (var occurrence : recurrence.occurrences(parsed, range, timezone)) {
       if (!TimeRangeMatcher.matches(occurrence, range, timezone.zoneId())) continue;
       reserveOutput(parsed, occurrence.component());
       var copy = CalendarReports.componentCopy(parsed, occurrence.component());
-      copy.removeAll(RRULE, RDATE, EXDATE, EXRULE, RECURRENCE_ID, DURATION);
+      copy.removeAll(RRULE, RDATE, EXDATE, EXRULE, RECURRENCE_ID);
+      // Only replace a duration with its derived end when there is an actual anchor.
+      // RFC 10051 duration-only tasks remain undated, including in expanded reports.
+      if (occurrence.dates().containsKey(DTSTART)) copy.removeAll(DURATION);
       for (var field : occurrence.dates().entrySet()) {
         if (field.getKey().equals(RECURRENCE_ID)) continue;
         Temporal value = reportValue(field.getValue());
@@ -52,10 +54,11 @@ public final class CalendarRecurrence {
                 parameters(occurrence.component(), RECURRENCE_ID),
                 reportValue(occurrence.recurrenceId())));
       expandAlarms(parsed, occurrence, copy, timezone);
-      normalizeTimezones(parsed, copy, zones);
+      normalizeTimezones(parsed, copy);
       components.add((net.fortuna.ical4j.model.component.CalendarComponent) copy);
     }
     result.setComponentList(new ComponentList<>(components));
+    java.lang.ref.Reference.reachabilityFence(parsed);
     java.lang.ref.Reference.reachabilityFence(timezone);
     return result;
   }
@@ -77,12 +80,15 @@ public final class CalendarRecurrence {
       if (c.getProperty(RECURRENCE_ID).isEmpty()) continue;
       boolean current = TimeRangeMatcher.matches(occurrence, range, timezone.zoneId());
       boolean original = false;
-      if (master != null && occurrence.recurrenceId() != null)
+      Component originalComponent = master;
+      if (originalComponent == null && c.getName().equals(Component.VJOURNAL))
+        originalComponent = c;
+      if (originalComponent != null && occurrence.recurrenceId() != null)
         original =
             TimeRangeMatcher.matches(
                 RecurrenceExpander.single(
                     parsed,
-                    master,
+                    originalComponent,
                     occurrence.recurrenceId(),
                     occurrence.recurrenceId(),
                     timezone.zoneId()),
@@ -100,6 +106,7 @@ public final class CalendarRecurrence {
           || keep.contains(original)) retained.add(result.getComponents().get(i));
     }
     result.setComponentList(new ComponentList<>(retained));
+    java.lang.ref.Reference.reachabilityFence(parsed);
     java.lang.ref.Reference.reachabilityFence(timezone);
     return result;
   }
@@ -112,8 +119,7 @@ public final class CalendarRecurrence {
     reportBytes += estimate;
   }
 
-  private void normalizeTimezones(
-      CalendarContent.Parsed parsed, Component component, Map<String, FloatingTimezone> zones) {
+  private void normalizeTimezones(CalendarContent.Parsed parsed, Component component) {
     var properties = new ArrayList<Property>();
     for (Property property : component.getProperties()) {
       var id = property.getParameter(Parameter.TZID);
@@ -122,17 +128,9 @@ public final class CalendarRecurrence {
         continue;
       }
       budget.charge(1);
-      var zone =
-          zones.computeIfAbsent(
-              id.get().getValue(),
-              key -> {
-                for (var definition : parsed.calendar().getComponents(Component.VTIMEZONE))
-                  if (definition.getRequiredProperty(TZID).getValue().equals(key))
-                    return FloatingTimezone.from(
-                        (net.fortuna.ical4j.model.component.VTimeZone) definition);
-                return FloatingTimezone.of(
-                    net.fortuna.ical4j.model.TimeZoneRegistry.getGlobalZoneId(key));
-              });
+      String tzid = id.get().getValue();
+      ZoneId zone = parsed.zoneId(tzid);
+      Instant coverageEnd = parsed.zoneCoverage().get(tzid);
       String type =
           property
               .getParameter(Parameter.VALUE)
@@ -140,24 +138,21 @@ public final class CalendarRecurrence {
               .orElse(property instanceof DateProperty<?> ? "DATE-TIME" : "TEXT");
       var values = new ArrayList<String>();
       if (type.equals("DATE-TIME")) {
-        for (String value : property.getValue().split(",", -1)) values.add(utcValue(value, zone));
+        for (String value : property.getValue().split(",", -1))
+          values.add(utcValue(value, zone, coverageEnd));
       } else if (type.equals("PERIOD")) {
         for (String value : parsed.lexicalValue(property).split(",", -1)) {
           var period = net.fortuna.ical4j.model.Period.<Temporal>parse(value);
           Temporal start = period.getStart();
-          if (start instanceof LocalDateTime local) start = local.atZone(zone.zoneId());
-          String tail = value.substring(value.indexOf('/') + 1);
-          Temporal end =
-              tail.startsWith("P") || tail.startsWith("+P")
-                  ? TemporalSupport.duration(tail).addTo(start, zone.zoneId())
-                  : period.getEnd();
-          if (end instanceof LocalDateTime local) end = local.atZone(zone.zoneId());
-          CalendarTemporalCoverage.checkTemporal(start, zone.coverageEnd());
-          CalendarTemporalCoverage.checkTemporal(end, zone.coverageEnd());
+          if (start instanceof LocalDateTime local) start = local.atZone(zone);
+          Temporal end = TemporalSupport.periodEnd(period, value, start, zone);
+          if (end instanceof LocalDateTime local) end = local.atZone(zone);
+          CalendarTemporalCoverage.checkTemporal(start, coverageEnd);
+          CalendarTemporalCoverage.checkTemporal(end, coverageEnd);
           values.add(
-              new TemporalAdapter<>(TemporalSupport.instant(start, zone.zoneId()))
+              new TemporalAdapter<>(TemporalSupport.instant(start, zone))
                   + "/"
-                  + new TemporalAdapter<>(TemporalSupport.instant(end, zone.zoneId())));
+                  + new TemporalAdapter<>(TemporalSupport.instant(end, zone)));
         }
       } else
         throw new QueryException(
@@ -174,12 +169,12 @@ public final class CalendarRecurrence {
     }
     component.setPropertyList(new PropertyList(properties));
     if (component instanceof ComponentContainer<?> nested)
-      for (var child : nested.getComponents()) normalizeTimezones(parsed, child, zones);
+      for (var child : nested.getComponents()) normalizeTimezones(parsed, child);
   }
 
-  private static String utcValue(String value, FloatingTimezone zone) {
-    var date = TemporalAdapter.parse(value, zone.zoneId()).getTemporal();
-    CalendarTemporalCoverage.checkTemporal(date, zone.coverageEnd());
+  private static String utcValue(String value, ZoneId zone, Instant coverageEnd) {
+    var date = TemporalAdapter.parse(value, zone).getTemporal();
+    CalendarTemporalCoverage.checkTemporal(date, coverageEnd);
     return new TemporalAdapter<>(date.toInstant()).toString();
   }
 

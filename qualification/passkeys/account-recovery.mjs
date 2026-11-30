@@ -1,9 +1,11 @@
+import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {call, json} from './transport.mjs';
 import {issueDavCredential} from './dav-credentials.mjs';
 import {qualifyOAuth} from './oauth.mjs';
 import {organizationPrimary, primaryCannotMutate, signOut} from './oidc.mjs';
+import {captureWorkflow} from './portal-helpers.mjs';
 
 export async function qualifyAccountRecovery({page, base, privateValues, administratorPage,
   username, cdp, authenticatorId}) {
@@ -16,19 +18,21 @@ export async function qualifyAccountRecovery({page, base, privateValues, adminis
       const password = readFileSync(process.env.BUSYSTACK_BROWSER_PASSWORD_FILE, 'utf8').trimEnd();
       await page.locator('input[name=username]').fill(username);
       await page.locator('input[name=password]').fill(password);
-      await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+      await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
     }
   }
   const device = await issueDavCredential(page, base, privateValues, 'Recovery-code reset device', username);
   const grant = await qualifyOAuth(page, base, privateValues, administratorPage,
     {clientId: 'browser-code-recovery-qualification', clientName: 'Browser Recovery Reset', retainGrant: true});
-  await page.goto(base + '/security/recovery');
+  await page.goto(base + '/security/recovery/codes/new');
   const [issued] = await Promise.all([page.waitForResponse(response => response.request().method() === 'POST'
     && response.url() === base + '/security/recovery/codes'), page.getByRole('button', {name: 'Generate ten codes', exact: true}).click()]);
   assert.ok((issued.headers()['cache-control'] || '').includes('no-store'));
   await page.getByRole('heading', {name: 'Save your recovery codes', exact: true}).waitFor();
   const codes = await page.locator('ol code').allInnerTexts();
   privateValues.push(...codes);
+  // Mask the block: an inline code element can wrap beyond its screenshot mask rectangle.
+  await captureWorkflow(page,'recovery-codes-once',[page.locator('main ol')]);
   assert.equal(codes.length, 10);
   assert.equal(new Set(codes).size, 10);
   assert.ok(codes.every(value => value.length === 80));
@@ -51,8 +55,8 @@ export async function qualifyAccountRecovery({page, base, privateValues, adminis
   await primary();
   await primaryCannotMutate(page, base);
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId, enabled: false});
-  await page.goto(base + '/security/recovery');
-  assert.equal(await page.locator('main strong').innerText(), '10', 'Anonymous recovery must not consume a valid code');
+  await page.goto(base + '/security/recovery/use');
+  assert.equal(await page.locator('.section-nav').count(), 0, 'Recovery use is available after primary sign-in without the portal shell');
   await page.getByLabel('Recovery code', {exact: true}).fill(codes[0]);
   await Promise.all([page.waitForURL(url => url.pathname === prefix + '/login' && url.searchParams.has('recovered')),
     page.getByRole('button', {name: 'Use code and reset account access', exact: true}).click()]);
@@ -64,19 +68,20 @@ export async function qualifyAccountRecovery({page, base, privateValues, adminis
   assert.equal(refresh.status, 400);
   assert.equal(json(refresh).error, 'invalid_grant');
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId, enabled: true});
-  await page.getByRole('button', {name: 'Verify passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: '(401)'}).waitFor();
+  await assertRejectedPasskey(page,base);
   await cdp.send('WebAuthn.clearCredentials', {authenticatorId});
   await primary();
-  await page.goto(base + '/security/recovery');
-  assert.equal(await page.locator('main strong').innerText(), '9');
+  await page.goto(base + '/security/recovery/use');
   await page.getByLabel('Recovery code', {exact: true}).fill(codes[0]);
   const [replay] = await Promise.all([page.waitForResponse(response => response.request().method() === 'POST'
     && response.url() === base + '/security/recovery/use'), page.getByRole('button', {name: 'Use code and reset account access', exact: true}).click()]);
-  assert.equal(replay.status(), 403, 'A consumed recovery code must not be reusable');
+  assert.equal(replay.status(), 400, 'A consumed recovery code must not be reusable');
   await page.goto(base + '/security/passkeys');
-  await page.getByRole('button', {name: 'Register passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: 'Passkey registered.'}).waitFor();
-  await Promise.all([page.waitForURL(base + '/'), page.getByRole('button', {name: 'Verify passkey to complete MFA', exact: true}).click()]);
+  await page.getByRole('button', {name: 'Create passkey', exact: true}).click();
+  await page.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
+  await verifyPasskey(page,base);
+  await page.goto(base + '/security/recovery');
+  assert.equal(await page.locator('main p').filter({hasText:/^Unused codes:/}).locator('strong').innerText(), '9',
+    'Only the accepted recovery consumed a code; anonymous and replay attempts did not');
   console.log('BROWSER_SINGLE_USE_PRIMARY_PLUS_RECOVERY_CODE_RESET_AND_FRESH_MFA_PASSED');
 }

@@ -18,6 +18,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -39,11 +40,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.FactorGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextImpl;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.session.Session;
@@ -167,6 +164,12 @@ class KeycloakOidcIT {
   @BeforeEach
   void reset() {
     org.busystack.caldav.testing.FixtureDatabase.clearAccounts(jdbc);
+    // Federation follows the required local administrator initialization.
+    accounts.provision(
+        "oidc-fixture-admin",
+        "OIDC fixture administrator",
+        "OIDC fixture bootstrap password",
+        true);
     if (registrations.findById("fixture-client") == null)
       registrations.save(
           org.springframework.security.oauth2.server.authorization.client.RegisteredClient.withId(
@@ -208,9 +211,9 @@ class KeycloakOidcIT {
         .as("Login failed at %s: %s", lastLoginStage, visibleText(result.body()))
         .isEqualTo(302);
     assertThat(result.headers().firstValue("Location").orElse("")).doesNotContain("error");
-    var probe = client.send(get(BASE + "/probe/oidc"), HttpResponse.BodyHandlers.ofString());
-    assertThat(probe.statusCode()).isEqualTo(200);
-    var principal = json.readTree(probe.body());
+    var incomplete = client.send(get(BASE + "/probe/oidc"), HttpResponse.BodyHandlers.ofString());
+    assertThat(incomplete.statusCode()).isEqualTo(302);
+    var principal = storedPrimary(client);
     assertThat(principal.path("name").asString()).isEqualTo("internal-alice");
     assertThat(principal.path("authorities").toString())
         .contains("FACTOR_AUTHORIZATION_CODE", "BUSYSTACK_TRUSTED_UPSTREAM")
@@ -267,8 +270,9 @@ class KeycloakOidcIT {
     accounts.disable(account.id());
     var revoked = client.send(get(BASE + "/probe/oidc"), HttpResponse.BodyHandlers.ofString());
     assertThat(revoked.statusCode()).isEqualTo(302);
-    assertThat(URI.create(BASE).resolve(revoked.headers().firstValue("Location").orElseThrow()))
-        .isEqualTo(URI.create(BASE + "/login"));
+    var retry = URI.create(BASE).resolve(revoked.headers().firstValue("Location").orElseThrow());
+    assertThat(retry.getPath()).isEqualTo("/login");
+    assertThat(retry.getQuery()).matches("flow=[a-f0-9-]{36}");
     var result = login(browser(), "realm-alice");
     assertThat(result.headers().firstValue("Location").orElse("")).contains("error");
   }
@@ -276,9 +280,7 @@ class KeycloakOidcIT {
   @Test
   @Order(4)
   void explicitMfaLinkingKeepsOwnershipAndReplacesTheOldSecurityContext() throws Exception {
-    // The initial MFA session and old OAuth rows are fixtures, not WebAuthn qualification.
-    // Linking, CSRF, provider password/code/PKCE, signed ID-token verification,
-    // callback, and replacement JDBC session exercise the real HTTP application.
+    // Seed only the existing OAuth rows. Local MFA uses signed WebAuthn assertions.
     var ownerId =
         accounts.provision(
             "linked-owner", "Existing local administrator", "correct horse battery staple", true);
@@ -295,22 +297,27 @@ class KeycloakOidcIT {
     jdbc.update(
         "INSERT INTO oauth_refresh_families(authorization_id,account_id,client_id,recovery_epoch,expires_at) SELECT 'link-fixture',?,'fixture-client',recovery_epoch,now()+interval '1 hour' FROM system_state WHERE id=1",
         ownerId);
-    String oldSession = persistMfaSession(sessions, original);
-    var client = browserFor(oldSession);
+    var transport = new org.busystack.caldav.testing.SignedPasskeyClient(BASE, "", BASE);
+    var client = transport.passwordLogin(original.username(), "correct horse battery staple");
+    var key = transport.enroll(client);
+    assertThat(
+            transport
+                .assertCredential(transport.options(client), key, "correct", 0x0d)
+                .statusCode())
+        .isEqualTo(200);
+    String oldSession = sessionId(client);
     var dashboard = client.send(get(BASE + "/"), HttpResponse.BodyHandlers.ofString());
     assertThat(dashboard.statusCode()).isEqualTo(200);
     String csrf = parse(dashboard.body()).hidden().get("_csrf");
     assertThat(csrf).isNotBlank();
     assertThat(post(client, BASE + "/security/identities/link", Map.of()).statusCode())
         .isEqualTo(403);
-    URI unrelatedAuthorization = beginAuthorization(client);
     var begin = post(client, BASE + "/security/identities/link", Map.of("_csrf", csrf));
     assertThat(begin.statusCode()).isEqualTo(302);
-    assertThat(URI.create(BASE).resolve(begin.headers().firstValue("Location").orElseThrow()))
-        .isEqualTo(URI.create(BASE + "/oauth2/authorization/upstream"));
-    URI linkAuthorization = beginAuthorization(client);
-    // Complete an earlier parallel request first. Its callback must leave the account
-    // untouched and must not consume the linking request's state-bound intent.
+    URI unrelatedAuthorization = beginAuthorization(client);
+    URI linkAuthorization =
+        beginAuthorization(client, begin.headers().firstValue("Location").orElseThrow());
+    // The linking redirect was paused while an unrelated tab started ordinary sign-in.
     var unrelated = completeLogin(client, unrelatedAuthorization, "realm-bob");
     assertThat(unrelated.statusCode()).isEqualTo(302);
     assertThat(unrelated.headers().firstValue("Location").orElse("")).contains("error");
@@ -353,13 +360,71 @@ class KeycloakOidcIT {
                 "SELECT revoked_at IS NOT NULL FROM oauth_refresh_families WHERE authorization_id='link-fixture'",
                 Boolean.class))
         .isTrue();
-    var probe = client.send(get(BASE + "/probe/oidc"), HttpResponse.BodyHandlers.ofString());
-    assertThat(probe.statusCode()).isEqualTo(200);
-    var principal = json.readTree(probe.body());
+    var incomplete = client.send(get(BASE + "/probe/oidc"), HttpResponse.BodyHandlers.ofString());
+    assertThat(incomplete.statusCode()).isEqualTo(302);
+    var principal = storedPrimary(client);
     assertThat(principal.path("name").asString()).isEqualTo(original.username());
     assertThat(principal.path("authorities").toString())
         .contains("ROLE_ADMIN", "BUSYSTACK_TRUSTED_UPSTREAM", "FACTOR_AUTHORIZATION_CODE")
         .doesNotContain("FACTOR_PASSWORD", "FACTOR_WEBAUTHN");
+    transport.close();
+  }
+
+  @Test
+  @Order(4)
+  void removingTheProvingKeyBeforeTheProviderCallbackPreservesTheLocalAccount() throws Exception {
+    String password = "Existing local account password";
+    UUID owner = accounts.provision("link-proof-owner", "Proof owner", password, true);
+    var original = accounts.find(owner);
+    var dav =
+        accounts.issueDavCredential(owner, "Before callback", Instant.now().plusSeconds(3600));
+    try (var transport = new org.busystack.caldav.testing.SignedPasskeyClient(BASE, "", BASE)) {
+      var first = transport.passwordLogin(original.username(), password);
+      var proving = transport.enroll(first);
+      assertThat(
+              transport
+                  .assertCredential(transport.options(first), proving, "correct", 0x0d)
+                  .statusCode())
+          .isEqualTo(200);
+      var other = transport.passwordLogin(original.username(), password);
+      assertThat(
+              transport
+                  .assertCredential(transport.options(other), proving, "correct", 0x0d)
+                  .statusCode())
+          .isEqualTo(200);
+      var survivor = transport.enroll(other);
+      assertThat(
+              transport
+                  .assertCredential(transport.options(other), survivor, "correct", 0x0d)
+                  .statusCode())
+          .isEqualTo(200);
+      var created =
+          post(
+              first,
+              BASE + "/security/identities/link",
+              Map.of("_csrf", transport.csrf(first, "/")));
+      assertThat(created.statusCode()).isEqualTo(302);
+      URI authorization =
+          beginAuthorization(first, created.headers().firstValue("Location").orElseThrow());
+      var removed =
+          transport.request(
+              other,
+              "/webauthn/register/" + proving.id(),
+              "DELETE",
+              transport.csrf(other, "/"),
+              null);
+      assertThat(removed.statusCode()).isBetween(200, 299);
+      var callback = completeLogin(first, authorization, "realm-alice");
+      assertThat(callback.headers().firstValue("Location").orElse("")).contains("error");
+      assertThat(accounts.find(owner).passwordHash()).isEqualTo(original.passwordHash());
+      assertThat(accounts.find(owner).securityEpoch()).isEqualTo(original.securityEpoch());
+      assertThat(accounts.verifyDav(original.username(), dav.secret())).isTrue();
+      assertThat(
+              jdbc.queryForObject(
+                  "SELECT count(*) FROM external_identities WHERE account_id=?", Long.class, owner))
+          .isZero();
+      assertThat(transport.get(other, "/").statusCode()).isEqualTo(200);
+    }
   }
 
   @Test
@@ -434,9 +499,14 @@ class KeycloakOidcIT {
   }
 
   private URI beginAuthorization(HttpClient client) throws Exception {
+    return beginAuthorization(client, BASE + "/oauth2/authorization/upstream");
+  }
+
+  private URI beginAuthorization(HttpClient client, String startUrl) throws Exception {
     var start =
         client.send(
-            get(BASE + "/oauth2/authorization/upstream"), HttpResponse.BodyHandlers.ofString());
+            get(URI.create(BASE + "/").resolve(startUrl).toString()),
+            HttpResponse.BodyHandlers.ofString());
     assertThat(start.statusCode()).isEqualTo(302);
     var authorization = URI.create(start.headers().firstValue("Location").orElseThrow());
     assertThat(authorization.toString())
@@ -506,30 +576,33 @@ class KeycloakOidcIT {
         .build();
   }
 
-  private static <S extends Session> String persistMfaSession(
-      SessionRepository<S> sessions, AccountService.Account account) {
-    var principal =
-        User.withUsername(account.username())
-            .password(account.passwordHash())
-            .authorities("ROLE_ADMIN")
-            .build();
-    var authentication =
-        UsernamePasswordAuthenticationToken.authenticated(
-            principal,
-            null,
-            List.of(
-                new org.springframework.security.core.authority.SimpleGrantedAuthority(
-                    "ROLE_ADMIN"),
-                org.busystack.caldav.security.session.SessionSecurity.authority(
-                    account.securityEpoch()),
-                FactorGrantedAuthority.fromAuthority(FactorGrantedAuthority.PASSWORD_AUTHORITY),
-                FactorGrantedAuthority.fromAuthority(FactorGrantedAuthority.WEBAUTHN_AUTHORITY)));
-    S session = sessions.createSession();
-    session.setAttribute(
-        HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
-        new SecurityContextImpl(authentication));
-    sessions.save(session);
-    return session.getId();
+  private String sessionId(HttpClient browser) {
+    var manager = (CookieManager) browser.cookieHandler().orElseThrow();
+    return manager.getCookieStore().getCookies().stream()
+        .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+        .map(
+            cookie ->
+                new String(Base64.getDecoder().decode(cookie.getValue()), StandardCharsets.UTF_8))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private tools.jackson.databind.JsonNode storedPrimary(HttpClient browser) {
+    var session = sessions.findById(sessionId(browser));
+    org.springframework.security.core.context.SecurityContext context =
+        session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+    var auth = context.getAuthentication();
+    var oidc = (org.springframework.security.oauth2.core.oidc.user.OidcUser) auth.getPrincipal();
+    return json.valueToTree(
+        Map.of(
+            "name",
+            auth.getName(),
+            "idToken",
+            oidc.getIdToken().getTokenValue(),
+            "authorities",
+            auth.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .toList()));
   }
 
   private HttpRequest get(String uri) {
