@@ -1,4 +1,5 @@
 """Isolated multi-version release and source/controller provenance regressions."""
+import argparse
 import copy
 from contextlib import contextmanager, ExitStack
 import hashlib
@@ -34,6 +35,8 @@ candidate = load('release-candidate')
 bundle = load('release-bundle')
 builder = load('build-image')
 integrity = load('verify-dependency-integrity')
+installation = load('verify-installation-bundle')
+operations = load('verify-operations')
 SHA = 'a' * 40
 VERSIONS = ('0.1.0', '0.2.0', '1.0.0')
 CLIENTS = ('thunderbird-system-vancouver', 'thunderbird-explicit-vancouver', 'thunderbird-explicit-berlin', 'gnome-vancouver')
@@ -296,6 +299,46 @@ class VersionAndProvenanceTest(unittest.TestCase):
                     self.assertIn(prefix + versions.receipt_path(version), archive.getnames())
                     self.assertFalse(any('website-handoff' in n or 'docs/development/' in n for n in archive.getnames()))
                 self.assertEqual(manifest['container']['localTestedImageId'], record['imageId'])
+
+    def test_installation_verifier_accepts_generated_bundle(self):
+        with fixture('0.2.0') as (directory, root, source, _):
+            assets = directory / 'assets'
+            manifest = bundle.build(source, 'sha256:' + '1' * 64, assets)
+            image = manifest['container']['image']
+            receipt = directory / 'installation.json'
+            with tarfile.open(assets / manifest['deployment']['name']) as archive:
+                self.assertIn('caldav-server-0.2.0-deploy/pom.xml', archive.getnames())
+            image_metadata = json.dumps([{'Architecture': 'amd64', 'Os': 'linux', 'Config': {'Labels': {
+                'org.opencontainers.image.version': manifest['version'],
+                'org.opencontainers.image.revision': manifest['sourceCommit'],
+            }}}]).encode()
+            with (
+                patch.object(sys, 'argv', ['verify-installation-bundle.py', '--assets', str(assets),
+                                           '--output', str(receipt)]),
+                patch.object(installation.subprocess, 'run'),
+                patch.object(installation.subprocess, 'check_output',
+                             side_effect=[image_metadata, manifest['jar']['sha256'] + '  application.jar']),
+                patch.object(installation, 'load', return_value=operations),
+                patch.object(operations, 'ROOT', root),
+                patch.object(operations, 'verify') as verify,
+                patch.object(installation, 'https_bundle_smoke'),
+                patch.object(installation, 'jar_smoke', return_value={'status': 'passed'}),
+            ):
+                installation.main()
+            self.assertEqual([(args.image, profile) for (args, profile), _ in verify.call_args_list],
+                             [(image, None), (image, '9')])
+            self.assertEqual(json.loads(receipt.read_text())['status'], 'passed')
+
+    def test_operations_accepts_image_only_options_for_both_profiles(self):
+        for profile in (None, '9'):
+            with (
+                self.subTest(profile=profile),
+                patch.object(operations, 'development_environment',
+                             side_effect=RuntimeError('Reached operations setup')) as setup,
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'Reached operations setup'):
+                    operations.verify(argparse.Namespace(image='test-image'), profile)
+                setup.assert_called_once_with('test-image')
 
     def test_snapshot_changes_and_missing_source_inputs_reject(self):
         with fixture() as (directory, root, source, record):

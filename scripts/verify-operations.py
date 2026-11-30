@@ -188,6 +188,7 @@ def main():
 
 def verify(args, initial_version):
     print("OPERATIONS_PROFILE=" + ("same-version" if initial_version is None else "restore-V9-then-upgrade"), flush=True)
+    fixture_networks = getattr(args, "fixture_networks", None)
     projects = []
     with tempfile.TemporaryDirectory(prefix="busystack-operations-") as directory:
         private = Path(directory)
@@ -204,12 +205,12 @@ def verify(args, initial_version):
             f"    image: {json.dumps(initial_image)}\n"
             "    ports: !override\n      - '127.0.0.1::8080'\n"
         )
-        if args.fixture_networks:
+        if fixture_networks:
             with override.open("a") as settings:
                 settings.write("networks:\n  default:\n    ipam:\n      config:\n        - subnet: ${BUSYSTACK_QUALIFICATION_SUBNET:?fixture subnet required}\n")
         environment = os.environ.copy()
-        if args.fixture_networks:
-            environment["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(args.fixture_networks))
+        if fixture_networks:
+            environment["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(fixture_networks))
         environment.update(development_environment(initial_image))
         environment.update(
             COMPOSE_FILE=f"{ROOT / 'compose.yaml'}:{override}",
@@ -384,8 +385,8 @@ COMMIT;""")
 
             restored = environment.copy()
             restored["COMPOSE_PROJECT_NAME"] += "-restore"
-            if args.fixture_networks:
-                restored["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(args.fixture_networks))
+            if fixture_networks:
+                restored["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(fixture_networks))
             projects.append(restored)
             compose(restored, "up", "-d", "--wait", "--wait-timeout", "120", "database")
             execute(["./scripts/restore.sh", str(archive)], restored)
@@ -499,7 +500,7 @@ COMMIT;""")
             checks(restored)
             if initial_version is None:
                 compose(environment, "stop", "application")
-                negative_restores(environment, private, projects, args.fixture_networks)
+                negative_restores(environment, private, projects, fixture_networks)
             print("PASS: packaged startup, non-root/read-only runtime, probes, configured discovery/issuer, DAV challenge, restart, database backup/restore, data/ownership/share preservation, restored credential/grant invalidation, controlled local/external account recovery (including rejected external subject mismatch).")
             print("Not qualified here: interactive authentication, HTTP calendar/task content operations, HTTPS/proxy paths or independent clients.")
         except Exception:
