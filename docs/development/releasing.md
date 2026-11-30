@@ -147,7 +147,9 @@ resume with the same source/run/stage. Never overwrite a conflicting image, move
 tag or replace an immutable release. No `latest` image tag is created.
 
 Verify the immutable release attestation, each asset, anonymous GHCR access and
-anonymous downloaded-asset installation. Retain the operation journal and actual
-identities. A failed step is not a successful release. Existing published versions
-remain untouched unless their separately approved retirement conditions are met.
+anonymous downloaded-asset installation. GitHub creates the signed release
+attestation asynchronously after publication; the publisher waits for it for a
+bounded interval and fails if it never appears. Retain the operation journal and
+actual identities. A failed step is not a successful release. Existing published
+versions remain untouched unless their separately approved retirement conditions are met.
 For releases with discontinuous ancestry, compare explicit tag-to-tag source trees.
