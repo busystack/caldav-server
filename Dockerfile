@@ -13,7 +13,12 @@ LABEL org.opencontainers.image.title="BusyStack CalDAV Server" \
       org.opencontainers.image.source="https://github.com/busystack/caldav-server" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"
 ENV SERVER_ADDRESS=0.0.0.0
-RUN groupadd --gid 10001 busystack && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin busystack && chown -R 10001:10001 /opt/busystack
+# The executable and notices are public artifacts, including for operator UID overrides.
+RUN find /opt/busystack -type d -exec chmod 0755 {} + \
+ && find /opt/busystack -type f -exec chmod 0644 {} + \
+ && groupadd --gid 10001 busystack \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin busystack \
+ && chown -R 10001:10001 /opt/busystack
 USER 10001:10001
 EXPOSE 8080
 # The shell only establishes private creation modes, then Java remains PID 1.
