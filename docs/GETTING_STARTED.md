@@ -1,9 +1,9 @@
 # Getting started with BusyStack CalDAV Server
 
-This is the complete operator, administrator and user guide for BusyStack 0.2.0.
-Release packages replace `@VERSION@` below with their exact version. When reading
-this file in the source repository, substitute `0.2.0` for that placeholder.
-Only download a version whose official release assets are available.
+These operator, administrator and user instructions apply to BusyStack @VERSION@.
+In a source checkout, run `python3 scripts/release_version.py` to resolve the
+version used when generating the installation guide. Download only versions
+whose official release assets are available.
 
 The illustrations show a disposable deployment in Chromium 149.0.7827.55
 with Playwright 1.61.1 and a CTAP2 virtual authenticator. They use synthetic

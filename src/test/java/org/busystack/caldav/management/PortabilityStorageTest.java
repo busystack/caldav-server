@@ -8,9 +8,26 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 class PortabilityStorageTest {
   @TempDir Path temporary;
+
+  @Test
+  @ResourceLock(Resources.SYSTEM_PROPERTIES)
+  void privateStorageUsesTheFilesystemOwnerWhenTheProcessUserHasNoAccount() throws Exception {
+    Path root = temporary.resolve("private");
+    String originalName =
+        System.setProperty("user.name", "busystack-unmapped-" + UUID.randomUUID());
+    try (var storage = new PortabilityStorage(root.toString());
+        var files = Files.list(root)) {
+      assertThat(storage.reservedBytes()).isZero();
+      assertThat(files).containsExactly(root.resolve("instance.lock"));
+    } finally {
+      System.setProperty("user.name", originalName);
+    }
+  }
 
   @Test
   void failedMultipartCleanupKeepsItsCapacityUntilDeletionCanSucceed() throws Exception {

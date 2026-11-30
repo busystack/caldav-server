@@ -5,7 +5,7 @@ set -euo pipefail
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by the GitHub runner}"
 : "${GITHUB_ENV:?GITHUB_ENV must be set by the GitHub runner}"
 : "${GITHUB_PATH:?GITHUB_PATH must be set by the GitHub runner}"
-jdk_image='eclipse-temurin:25-jdk@sha256:83f4a7fc27df94dcc7b8de04d14cbbba8da14406f921e966969c3b09000aa507'
+jdk_image='eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:d1b500f1a2a8e2cb1b0fa84e21c4a52963050cbd46b8a53fcb6a8eec0f57675f'
 jdk_directory=$(mktemp -d "${RUNNER_TEMP}/busystack-jdk.XXXXXXXX")
 jdk_container=''
 cleanup() {
@@ -29,10 +29,10 @@ jdk = Path(sys.argv[1])
 release = dict(line.split('=', 1) for line in (jdk / 'release').read_text().splitlines() if '=' in line)
 expected = {
     'IMPLEMENTOR': 'Eclipse Adoptium',
-    'IMPLEMENTOR_VERSION': 'Temurin-25.0.5+8',
-    'JAVA_VERSION': '25.0.5',
-    'JAVA_RUNTIME_VERSION': '25.0.5+8-LTS',
-    'SEMANTIC_VERSION': '25.0.5+8',
+    'IMPLEMENTOR_VERSION': 'Temurin-25.0.5.1+2',
+    'JAVA_VERSION': '25.0.5.1',
+    'JAVA_RUNTIME_VERSION': '25.0.5.1+2-LTS',
+    'SEMANTIC_VERSION': '25.0.5.1+2',
     'IMAGE_TYPE': 'JDK',
 }
 for name, value in expected.items():

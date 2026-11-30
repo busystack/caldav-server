@@ -43,11 +43,7 @@ public final class PortabilityStorage implements AutoCloseable {
         || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
         || !Files.getPosixFilePermissions(root, LinkOption.NOFOLLOW_LINKS)
             .equals(PosixFilePermissions.fromString("rwx------"))
-        || !Files.getOwner(root, LinkOption.NOFOLLOW_LINKS)
-            .equals(
-                root.getFileSystem()
-                    .getUserPrincipalLookupService()
-                    .lookupPrincipalByName(System.getProperty("user.name"))))
+        || !ownedByProcess(root))
       throw new IOException(
           "Portability directory must be private and owned by the application user");
     lockChannel =
@@ -76,6 +72,17 @@ public final class PortabilityStorage implements AutoCloseable {
       lock.release();
       lockChannel.close();
       throw failure;
+    }
+  }
+
+  private static boolean ownedByProcess(Path directory) throws IOException {
+    // One-off Compose commands can run as a numeric UID with no account in the image.
+    Path probe = Files.createTempFile(directory, "owner-", ".private");
+    try {
+      return Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS)
+          .equals(Files.getOwner(probe, LinkOption.NOFOLLOW_LINKS));
+    } finally {
+      Files.delete(probe);
     }
   }
 
