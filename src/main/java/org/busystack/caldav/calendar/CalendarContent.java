@@ -1,6 +1,7 @@
 package org.busystack.caldav.calendar;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -8,19 +9,30 @@ import net.fortuna.ical4j.data.ParserException;
 import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Property;
+import net.fortuna.ical4j.model.TimeZoneRegistry;
 import org.busystack.caldav.calendar.query.BoundedTimeZoneRegistry;
 
 /** Strict model validation/indexing; admission supplies the authoritative representation octets. */
 public final class CalendarContent {
+  /** Keeps the calendar's timezone rules alive while its parsed dates are in use. */
   public record Parsed(
       String uid,
       Calendar calendar,
       java.util.Map<Property, String> lexicalValues,
-      java.util.Map<String, java.time.Instant> zoneCoverage) {
+      java.util.Map<String, java.time.Instant> zoneCoverage,
+      BoundedTimeZoneRegistry timezones) {
     public Parsed {
       lexicalValues =
           java.util.Collections.unmodifiableMap(new java.util.IdentityHashMap<>(lexicalValues));
       zoneCoverage = java.util.Map.copyOf(zoneCoverage);
+    }
+
+    public Parsed(
+        String uid,
+        Calendar calendar,
+        java.util.Map<Property, String> lexicalValues,
+        java.util.Map<String, java.time.Instant> zoneCoverage) {
+      this(uid, calendar, lexicalValues, zoneCoverage, null);
     }
 
     public Parsed(String uid, Calendar calendar) {
@@ -33,6 +45,10 @@ public final class CalendarContent {
 
     public String lexicalValue(Property property) {
       return lexicalValues.getOrDefault(property, property.getValue());
+    }
+
+    public ZoneId zoneId(String tzid) {
+      return timezones == null ? TimeZoneRegistry.getGlobalZoneId(tzid) : timezones.getZoneId(tzid);
     }
   }
 
@@ -110,7 +126,7 @@ public final class CalendarContent {
       if (masterStart != null)
         for (var identity : recurrenceIds)
           CalendarConstraints.validateRecurrenceIdentity(masterStart, identity);
-      return new Parsed(uid, model, lexical.values(model), registry.coverage());
+      return new Parsed(uid, model, lexical.values(model), registry.coverage(), registry);
     } catch (CalendarValidationException ex) {
       throw ex;
     } catch (IllegalArgumentException ex) {

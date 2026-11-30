@@ -38,6 +38,7 @@ public final class RecurrenceExpander {
     } catch (java.time.DateTimeException | ArithmeticException ex) {
       throw QueryException.limit();
     } finally {
+      java.lang.ref.Reference.reachabilityFence(parsed);
       java.lang.ref.Reference.reachabilityFence(timezone);
     }
   }
@@ -69,7 +70,7 @@ public final class RecurrenceExpander {
     boolean recurring =
         !master.getProperties(RRULE).isEmpty()
             || !master.getProperties(RDATE).isEmpty()
-            || journal && !master.getProperties(EXDATE).isEmpty();
+            || seed != null && !master.getProperties(EXDATE).isEmpty();
     if (!recurring) {
       var result = new ArrayList<Occurrence>();
       // Existing components are consumed one resource at a time. They spend shared candidate
@@ -133,26 +134,24 @@ public final class RecurrenceExpander {
     for (var property : master.getProperties(RDATE)) {
       RDate<?> rdate = (RDate<?>) property;
       if (rdate.getPeriods().isPresent()) {
+        var periodZone =
+            property.getParameter(Parameter.TZID).map(p -> parsed.zoneId(p.getValue()));
         // PERIOD has only comma-separated start/end-or-duration values. The established parser
         // validates each value; retain its lexical duration to distinguish P1D from PT24H.
         for (String rawPeriod : parsed.lexicalValue(property).split(",", -1)) {
           var period = net.fortuna.ical4j.model.Period.<Temporal>parse(rawPeriod);
           budget.charge(1);
           Temporal value = period.getStart();
-          if (value instanceof LocalDateTime && property.getParameter(Parameter.TZID).isPresent())
-            value = ((LocalDateTime) value).atZone(zoneFor(parsed, property, zone));
+          if (value instanceof LocalDateTime local && periodZone.isPresent())
+            value = local.atZone(periodZone.get());
           Object id = key(value, seed, zone);
           dates.put(id, value);
           // RFC 4791 §9.9 gives journals a point or a nominal-day extent.
           // A PERIOD supplies an occurrence start without a serialized end.
           if (journal) continue;
-          String endValue = rawPeriod.substring(rawPeriod.indexOf('/') + 1);
-          Temporal end =
-              endValue.startsWith("P") || endValue.startsWith("+P")
-                  ? TemporalSupport.duration(endValue).addTo(value, zone)
-                  : period.getEnd();
-          if (end instanceof LocalDateTime && property.getParameter(Parameter.TZID).isPresent())
-            end = ((LocalDateTime) end).atZone(zoneFor(parsed, property, zone));
+          Temporal end = TemporalSupport.periodEnd(period, rawPeriod, value, zone);
+          if (end instanceof LocalDateTime local && periodZone.isPresent())
+            end = local.atZone(periodZone.get());
           periodEnds.put(id, end);
         }
       } else
@@ -251,6 +250,7 @@ public final class RecurrenceExpander {
               ? original
               : shifted(
                   original,
+                  seed,
                   TemporalSupport.date(range, RECURRENCE_ID),
                   TemporalSupport.date(range, DTSTART),
                   zone);
@@ -399,20 +399,30 @@ public final class RecurrenceExpander {
     return TemporalSupport.instant(value, zone);
   }
 
-  private static Temporal shifted(Temporal value, Temporal rid, Temporal replacement, ZoneId zone) {
+  private static Temporal shifted(
+      Temporal value, Temporal seed, Temporal rid, Temporal replacement, ZoneId zone) {
     if (replacement == null) return value;
     if (value instanceof LocalDate d
         && rid instanceof LocalDate r
         && replacement instanceof LocalDate s) return d.plusDays(ChronoUnit.DAYS.between(r, s));
-    LocalDateTime originalLocal = TemporalSupport.zoned(rid, zone).toLocalDateTime();
-    LocalDateTime replacementLocal = TemporalSupport.zoned(replacement, zone).toLocalDateTime();
-    Duration difference = Duration.between(originalLocal, replacementLocal);
-    if (value instanceof LocalDateTime l) return l.plus(difference);
-    ZonedDateTime original = TemporalSupport.zoned(value, zone);
-    ZonedDateTime result = original.toLocalDateTime().plus(difference).atZone(original.getZone());
-    if (value instanceof OffsetDateTime) return result.toOffsetDateTime();
-    if (value instanceof Instant) return result.toInstant();
-    return result;
+    if (value instanceof LocalDateTime local
+        && rid instanceof LocalDateTime before
+        && replacement instanceof LocalDateTime after)
+      return local.plus(Duration.between(before, after));
+    ZoneId seriesZone = TemporalSupport.zoned(seed, zone).getZone();
+    var before = TemporalSupport.zoned(rid, zone).withZoneSameInstant(seriesZone);
+    var after = TemporalSupport.zoned(replacement, zone).withZoneSameInstant(seriesZone);
+    var original = TemporalSupport.zoned(value, zone).withZoneSameInstant(seriesZone);
+    // Preserve the series' wall-clock displacement even when an override uses another TZID or UTC.
+    Duration difference = Duration.between(before.toLocalDateTime(), after.toLocalDateTime());
+    // The two instants in a repeated wall-clock slot can still represent a real move.
+    Instant result =
+        difference.isZero()
+            ? original.toInstant().plus(Duration.between(before, after))
+            : ZonedDateTime.ofLocal(
+                    original.toLocalDateTime().plus(difference), seriesZone, original.getOffset())
+                .toInstant();
+    return TemporalSupport.nativeBound(result, value, zone);
   }
 
   private static Duration padding(
@@ -483,13 +493,5 @@ public final class RecurrenceExpander {
     } catch (ArithmeticException ex) {
       throw QueryException.limit();
     }
-  }
-
-  private static ZoneId zoneFor(CalendarContent.Parsed parsed, Property property, ZoneId fallback) {
-    String id = property.getParameter(Parameter.TZID).orElseThrow().getValue();
-    for (var c : parsed.calendar().getComponents(Component.VTIMEZONE))
-      if (c.getRequiredProperty(TZID).getValue().equals(id))
-        return FloatingTimezone.from((net.fortuna.ical4j.model.component.VTimeZone) c).zoneId();
-    return TimeZoneRegistry.getGlobalZoneId(id);
   }
 }

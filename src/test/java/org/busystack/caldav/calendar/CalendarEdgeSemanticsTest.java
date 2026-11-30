@@ -7,6 +7,10 @@ import java.time.*;
 import java.util.*;
 import org.busystack.caldav.calendar.query.*;
 import org.busystack.caldav.calendar.query.CalendarFilter.*;
+import org.busystack.caldav.calendar.recurrence.CalendarRecurrence;
+import org.busystack.caldav.calendar.recurrence.RecurrenceExpander;
+import org.busystack.caldav.calendar.recurrence.TemporalSupport;
+import org.busystack.caldav.calendar.recurrence.WorkBudget;
 import org.junit.jupiter.api.Test;
 
 class CalendarEdgeSemanticsTest {
@@ -54,6 +58,86 @@ class CalendarEdgeSemanticsTest {
         .isFalse();
     assertThat(point(parse("VEVENT", event + "PT24H\r\n"), "VEVENT", "2026-03-08T16:30:00Z"))
         .isTrue();
+    for (String duration : List.of("pt24h", "+pt24h"))
+      assertThat(
+              point(parse("VEVENT", event + duration + "\r\n"), "VEVENT", "2026-03-08T16:30:00Z"))
+          .as("Elapsed hours in %s", duration)
+          .isTrue();
+  }
+
+  @Test
+  void manyTimezoneQualifiedRdatePeriodsUseTheSameCalendarTimezone() {
+    var dates = new StringJoiner(",");
+    LocalDate first = LocalDate.of(2026, 1, 2);
+    for (int day = 0; day < 600; day++)
+      dates.add(
+          first.plusDays(day).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+              + "T090000/PT1H");
+    var calendar =
+        parse(
+            "VEVENT",
+            "DTSTART;TZID=America/New_York:20260101T090000\r\n"
+                + "RDATE;TZID=America/New_York;VALUE=PERIOD:"
+                + dates
+                + "\r\n");
+    var window = range("2026-01-01T00:00:00Z", "2028-01-01T00:00:00Z");
+    var master = calendar.calendar().getComponents("VEVENT").getFirst();
+    var registeredZone = ((ZonedDateTime) TemporalSupport.date(master, "DTSTART")).getZone();
+    var periods =
+        new RecurrenceExpander(new WorkBudget(QueryLimits.defaults()))
+            .occurrences(calendar, window, FloatingTimezone.of(UTC));
+    assertThat(periods)
+        .hasSize(601)
+        .allSatisfy(
+            occurrence ->
+                assertThat(((ZonedDateTime) occurrence.dates().get("DTSTART")).getZone())
+                    .isEqualTo(registeredZone));
+    var busy = new CalendarFreeBusy(QueryLimits.defaults()).query(List.of(calendar), window, UTC);
+    assertThat(busy).hasSize(600);
+    assertThat(busy.getFirst().start()).isEqualTo(Instant.parse("2026-01-02T14:00:00Z"));
+    assertThat(busy)
+        .allMatch(
+            period -> Duration.between(period.start(), period.end()).equals(Duration.ofHours(1)));
+  }
+
+  @Test
+  void exdateCanExcludeTheOnlyEventTaskOrJournalOccurrence() {
+    var window = range("2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z");
+    String fields = "DTSTART:20260101T100000Z\r\nEXDATE:20260101T100000Z\r\n";
+    for (String type : List.of("VEVENT", "VTODO", "VJOURNAL")) {
+      var calendar = parse(type, fields + (type.equals("VEVENT") ? "DURATION:PT1H\r\n" : ""));
+      assertThat(match(calendar, type, window)).as(type).isFalse();
+      assertThat(
+              new CalendarRecurrence(QueryLimits.defaults())
+                  .expand(calendar, window, FloatingTimezone.of(UTC))
+                  .getComponents())
+          .as(type)
+          .isEmpty();
+      if (type.equals("VEVENT"))
+        assertThat(
+                new CalendarFreeBusy(QueryLimits.defaults()).query(List.of(calendar), window, UTC))
+            .isEmpty();
+    }
+  }
+
+  @Test
+  void rangeReplacementTimezoneSpellingDoesNotShiftLaterOccurrences() {
+    String zone = ";TZID=America/New_York";
+    String master =
+        event(null, "20260306T140000Z", "RRULE:FREQ=DAILY;COUNT=4\r\nDURATION:PT1H\r\n")
+            .replace("DTSTART:20260306T140000Z", "DTSTART" + zone + ":20260306T090000");
+    String rid = zone + ";RANGE=THISANDFUTURE:20260307T090000";
+    for (String start :
+        List.of("DTSTART:20260307T140000Z", "DTSTART" + zone + ":20260307T090000")) {
+      var calendar =
+          parseComponents(
+              "VEVENT",
+              master
+                  + event(rid, "20260307T140000Z", "DURATION:PT1H\r\n")
+                      .replace("DTSTART:20260307T140000Z", start));
+      assertThat(point(calendar, "VEVENT", "2026-03-09T13:00:00Z")).as(start).isTrue();
+      assertThat(point(calendar, "VEVENT", "2026-03-09T18:00:00Z")).as(start).isFalse();
+    }
   }
 
   @Test
