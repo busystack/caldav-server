@@ -182,11 +182,17 @@ class Checkpoint:
         class AccountPage(HTMLParser):
             def __init__(self):
                 super().__init__()
-                self.text, self.logout, self.csrf, self.in_logout = [], False, False, False
+                self.main = self.identity = self.logout = self.csrf = self.in_logout = False
+                self.paragraph = None
             def handle_data(self, value):
-                self.text.append(value.strip())
+                if self.paragraph is not None and value.strip():
+                    self.paragraph.append(value.strip())
             def handle_starttag(self, tag, attributes):
                 attributes = dict(attributes)
+                if tag == 'main' and attributes.get('id') == 'main':
+                    self.main = True
+                if tag == 'p' and self.main:
+                    self.paragraph = []
                 if tag == 'form':
                     self.in_logout = (attributes.get('method', '').lower() == 'post'
                         and urllib.parse.urlsplit(attributes.get('action', '')).path == logout)
@@ -194,12 +200,18 @@ class Checkpoint:
                 if tag == 'input' and self.in_logout:
                     self.csrf |= attributes.get('name') == '_csrf' and bool(attributes.get('value'))
             def handle_endtag(self, tag):
+                if tag == 'p' and self.paragraph is not None:
+                    self.identity |= (len(self.paragraph) >= 3
+                        and self.paragraph[0] == 'Signed in as' and self.paragraph[-2] == username)
+                    self.paragraph = None
+                if tag == 'main': self.main = False
                 if tag == 'form': self.in_logout = False
         logout = urllib.parse.urlsplit(self.base).path.rstrip('/') + '/logout'
+        username = self.saved['username']
         status, _, body = self.request('/', headers={'Cookie':'JSESSIONID='+self.saved['snapshotCookie']})
         page = AccountPage()
         page.feed(body.decode('utf-8'))
-        assert status == 200 and self.saved['username'] in page.text and page.logout and page.csrf, 'Snapshot browser session must identify its authenticated account and protected logout form at backup'
+        assert status == 200 and page.identity and page.logout and page.csrf, 'Snapshot browser session must identify its authenticated account and protected logout form at backup'
 
     def refresh_retained_grant(self):
         old=self.saved['grant']
