@@ -65,6 +65,24 @@ def release_for_tag(tag):
     return matches[0] if matches else None
 
 
+def create_draft_release(tag, source_sha, version, notes):
+    """Create a draft and retain its API identity without a draft-list race."""
+    release = api(f'repos/{REPO}/releases', method='POST', fields={
+        'tag_name': tag,
+        'target_commitish': source_sha,
+        'name': 'BusyStack CalDAV Server ' + version,
+        'body': notes,
+        'draft': 'true',
+        'prerelease': 'false',
+        'generate_release_notes': 'false',
+    })
+    assert release and release['tag_name'] == tag, 'Created draft release has the wrong tag'
+    assert release['draft'], 'Created release is not a draft'
+    assert not release['prerelease'], 'Created release is unexpectedly a prerelease'
+    assert (release.get('body') or '').strip() == notes.strip(), 'Created draft release notes changed'
+    return release
+
+
 def verify_source(source_sha, controller_sha, phase):
     assert phase in ('stage', 'publish'), 'Invalid release phase'
     assert re.fullmatch(r'[0-9a-f]{40}', source_sha), 'Invalid source SHA'
@@ -366,9 +384,10 @@ def main():
     journal(log, 'version-image-created-or-matched', {'digest': digest})
     if not release:
         notes = staged / 'release-notes.md'
-        subprocess.run(['gh', 'release', 'create', versions.tag(args.version), '--repo', REPO, '--verify-tag', '--draft', '--title', 'BusyStack CalDAV Server ' + args.version, '--notes-file', str(notes)], check=True)
-        release = release_for_tag(versions.tag(args.version))
-        assert release, 'Created draft release is not visible'
+        # The releases listing can lag after draft creation (and the by-tag endpoint
+        # deliberately excludes drafts).  Preserve the create response instead of
+        # treating that transient visibility gap as a failed publication.
+        release = create_draft_release(versions.tag(args.version), args.source_sha, args.version, notes.read_text())
     journal(log, 'release-created-or-matched', {'releaseId': release['id'], 'draft': release['draft'], 'tag': release['tag_name']})
     expected = stage['assets']
     existing = {asset['name']: asset for asset in release['assets']}
