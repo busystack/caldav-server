@@ -489,8 +489,8 @@ class VersionAndProvenanceTest(unittest.TestCase):
                 if '/releases?per_page=' in path: return [state['release']] if state['release'] and state['draft_visible'] else []
                 if path.endswith('/releases') and method == 'POST':
                     self.assertEqual(fields, {'tag_name': 'v0.1.0', 'target_commitish': record['sourceCommit'],
-                        'name': 'BusyStack CalDAV Server 0.1.0', 'body': notes.read_text(), 'draft': 'true',
-                        'prerelease': 'false', 'generate_release_notes': 'false'})
+                        'name': 'BusyStack CalDAV Server 0.1.0', 'body': notes.read_text(), 'draft': True,
+                        'prerelease': False, 'generate_release_notes': False})
                     state['release'] = {'id': 77, 'tag_name': 'v0.1.0', 'draft': True, 'prerelease': False, 'assets': [],
                         'body': notes.read_text(), 'html_url': 'https://example.invalid/release'}
                     return state['release']
@@ -548,6 +548,17 @@ class PublicationGateTest(unittest.TestCase):
 
     def test_correct_run_passes(self):
         publish.verification(self.run, self.jobs, SHA)
+
+    def test_api_preserves_release_boolean_fields(self):
+        response = subprocess.CompletedProcess([], 0, stdout='{}', stderr='')
+        with patch.object(publish.subprocess, 'run', return_value=response) as run:
+            self.assertEqual(publish.api('repos/example/releases', method='POST', fields={
+                'body': 'qualified notes', 'draft': True, 'prerelease': False,
+                'generate_release_notes': False}), {})
+        self.assertEqual(run.call_args.args[0], [
+            'gh', 'api', '--method', 'POST', 'repos/example/releases',
+            '-f', 'body=qualified notes', '-F', 'draft=true', '-F', 'prerelease=false',
+            '-F', 'generate_release_notes=false'])
 
     def test_release_lookup_finds_drafts_and_handles_pagination(self):
         draft = {'id': 123, 'tag_name': 'v0.2.0', 'draft': True, 'assets': []}
