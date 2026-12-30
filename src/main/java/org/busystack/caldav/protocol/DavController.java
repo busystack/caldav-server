@@ -216,17 +216,15 @@ final class DavController {
         return error(
             413, new QName("urn:busystack:params:xml:ns:dav", "calendar-complexity-limit"));
       return queryError(ex);
+    } catch (DavStore.MemberValidationFailure ex) {
+      var document = document();
+      var item = add(add(document, d("multistatus")), d("response"));
+      text(item, d("href"), paths.href(ex.path(), false));
+      text(item, d("status"), DavProperties.status(403));
+      DavErrors.append(item, calendarCondition(ex.reason()), null, null);
+      return xml(207, document);
     } catch (org.busystack.caldav.calendar.CalendarValidationException ex) {
-      return error(
-          403,
-          c(
-              switch (ex.reason()) {
-                case INVALID_DATA -> "valid-calendar-data";
-                case INVALID_OBJECT -> "valid-calendar-object-resource";
-                case UNSUPPORTED_COMPONENT -> "supported-calendar-component";
-                case UNSUPPORTED_TASK_MODE -> "supported-task-mode";
-                case UNSUPPORTED_RSCALE -> "supported-rscale";
-              }));
+      return error(403, calendarCondition(ex.reason()));
     } catch (org.springframework.dao.QueryTimeoutException
         | org.springframework.transaction.TransactionTimedOutException timeout) {
       return ResponseEntity.status(503).header("Retry-After", "1").body(new byte[0]);
@@ -1079,6 +1077,18 @@ final class DavController {
     var error = add(document, d("error"));
     text(add(error, c("no-uid-conflict")), d("href"), paths.href(path, false));
     return xml(403, document);
+  }
+
+  private static QName calendarCondition(
+      org.busystack.caldav.calendar.CalendarValidationException.Reason reason) {
+    return c(
+        switch (reason) {
+          case INVALID_DATA -> "valid-calendar-data";
+          case INVALID_OBJECT -> "valid-calendar-object-resource";
+          case UNSUPPORTED_COMPONENT -> "supported-calendar-component";
+          case UNSUPPORTED_TASK_MODE -> "supported-task-mode";
+          case UNSUPPORTED_RSCALE -> "supported-rscale";
+        });
   }
 
   private static ResponseEntity<byte[]> queryError(QueryException ex) {

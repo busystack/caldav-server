@@ -3760,7 +3760,11 @@ class DavHttpIT {
                 .statusCode())
         .isEqualTo(204);
     var wrongCharset =
-        send("PUT", resource, body.replace("Original", "Événement"), "Content-Type",
+        send(
+            "PUT",
+            resource,
+            body.replace("Original", "Événement"),
+            "Content-Type",
             "text/calendar;charset=US-ASCII");
     assertThat(wrongCharset.statusCode()).isEqualTo(403);
     assertThat(DavXml.child(xml(wrongCharset), DavXml.CAL, "valid-calendar-data")).isNotNull();
@@ -3801,10 +3805,13 @@ class DavHttpIT {
   void acknowledgementAndAbsoluteTriggerDateFiltersUseWireCalendarValues() throws Exception {
     String calendar = create("alarm-date-filter", "VEVENT");
     String resource = calendar + "absolute.ics";
-    String body = event("alarm-date", "Alarm").replace("END:VEVENT",
-        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\n"
-            + "TRIGGER;VALUE=DATE-TIME:20261027T093000Z\r\nACKNOWLEDGED:20261027T093100Z\r\n"
-            + "END:VALARM\r\nEND:VEVENT");
+    String body =
+        event("alarm-date", "Alarm")
+            .replace(
+                "END:VEVENT",
+                "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\n"
+                    + "TRIGGER;VALUE=DATE-TIME:20261027T093000Z\r\nACKNOWLEDGED:20261027T093100Z\r\n"
+                    + "END:VALARM\r\nEND:VEVENT");
     var admitted = send("PUT", resource, body);
     assertThat(admitted.statusCode()).isEqualTo(201);
     String filter =
@@ -3821,8 +3828,11 @@ class DavHttpIT {
       assertThat(gap.statusCode()).isEqualTo(207);
       assertThat(principalReportHrefs(gap)).isEmpty();
     }
-    var invalid = send("PUT", resource, body.replace("ACKNOWLEDGED:20261027T093100Z",
-        "ACKNOWLEDGED:20261027T093100"));
+    var invalid =
+        send(
+            "PUT",
+            resource,
+            body.replace("ACKNOWLEDGED:20261027T093100Z", "ACKNOWLEDGED:20261027T093100"));
     assertThat(invalid.statusCode()).isEqualTo(403);
     assertThat(send("GET", resource, "").body()).isEqualTo(body);
     assertThat(send("GET", resource, "").headers().firstValue("ETag"))
@@ -4131,8 +4141,10 @@ class DavHttpIT {
       String target = home + "legacy-destination-" + method + "/";
       var result =
           send(method, calendar, "", "Destination", "https://calendar.example/team/dav" + target);
-      assertThat(result.statusCode()).isEqualTo(403);
-      assertThat(result.body()).contains("valid-calendar-data");
+      assertThat(result.statusCode()).isEqualTo(207);
+      assertThat(result.body()).contains("valid-calendar-data", "403 Forbidden");
+      assertThat(principalReportHrefs(result))
+          .containsExactly("https://calendar.example/team/dav" + calendar + "legacy.ics");
       assertThat(send("GET", target, "").statusCode()).isEqualTo(404);
       assertThat(
               jdbc.queryForObject(

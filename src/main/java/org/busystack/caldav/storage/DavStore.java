@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
+import org.busystack.caldav.calendar.CalendarValidationException;
 import org.busystack.caldav.xml.XmlCharacters;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -50,6 +51,29 @@ public class DavStore {
   }
 
   public record PutResult(CalendarStore.Resource resource, boolean created, boolean transformed) {}
+
+  /** A recursive transfer was rolled back after a specific member failed admission. */
+  public static final class MemberValidationFailure extends RuntimeException {
+    private final List<String> path;
+    private final CalendarValidationException.Reason reason;
+
+    MemberValidationFailure(Binding binding, String name, CalendarValidationException failure) {
+      super(failure);
+      var segments = new ArrayList<>(List.of("calendars", binding.home().toString()));
+      segments.addAll(List.of(binding.path().split("/")));
+      segments.add(name);
+      path = List.copyOf(segments);
+      reason = failure.reason();
+    }
+
+    public List<String> path() {
+      return path;
+    }
+
+    public CalendarValidationException.Reason reason() {
+      return reason;
+    }
+  }
 
   private static final int MAX_ROWS = 10000;
   private static final QName DISPLAY_NAME = new QName("DAV:", "displayname");
@@ -898,7 +922,11 @@ public class DavStore {
                   DavNamespace.resource(target, rs.getString(1));
                   // Previously accepted invalid content remains retrievable, but cannot be
                   // admitted at another URI by bypassing the current write-time constraints.
-                  CalendarContent.forStorage(rs.getBytes(2), component);
+                  try {
+                    CalendarContent.forStorage(rs.getBytes(2), component);
+                  } catch (CalendarValidationException invalid) {
+                    throw new MemberValidationFailure(item, rs.getString(1), invalid);
+                  }
                 });
       }
     }

@@ -15,8 +15,17 @@ import org.busystack.caldav.calendar.recurrence.*;
  */
 public final class CalendarQuery {
   private static final Set<String> TEMPORAL_PROPERTIES =
-      Set.of(ACKNOWLEDGED, COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED,
-          RECURRENCE_ID, TRIGGER);
+      Set.of(
+          ACKNOWLEDGED,
+          COMPLETED,
+          CREATED,
+          DTEND,
+          DTSTAMP,
+          DTSTART,
+          DUE,
+          LAST_MODIFIED,
+          RECURRENCE_ID,
+          TRIGGER);
 
   private final QueryLimits limits;
   private final WorkBudget budget;
@@ -249,8 +258,7 @@ public final class CalendarQuery {
           && !Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL, Component.VALARM)
               .contains(current.name())) throw unsupported();
       for (var p : current.properties()) {
-        if (p.timeRange() != null
-            && !TEMPORAL_PROPERTIES.contains(p.name()))
+        if (p.timeRange() != null && !TEMPORAL_PROPERTIES.contains(p.name()))
           throw QueryException.invalid(
               "A property time-range requires a DATE or DATE-TIME property");
         count += 1 + p.parameters().size();
