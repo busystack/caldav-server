@@ -86,11 +86,13 @@ task-specific. [RFC 10051 sections 8 and 12.1](https://www.rfc-editor.org/rfc/rf
 
 ## Independent clients and qualification boundaries
 
+Evidence recorded before extraction describes the corresponding historical builds. For the staged common library, consult the run at the exact release-branch source revision. A successful dependency audit, V19 classpath upgrade rehearsal or Java test run alone cannot qualify the packaged browser, recovery and proxy profiles.
+
 | Client/environment | Exact version | Executed result |
 | --- | --- | --- |
 | python-caldav | 3.6.0 with locked icalendar7.3.0 and twenty-one pinned test dependencies | Actual HTTPS discovery, Unicode calendar/event/task CRUD, preservation, recurrence/query/expansion, sync/deletions and same-object cross-client updates passed in `IndependentClientIT`; Historical run used explicit Depth 1 compatibility; the correction-pass runner omits the setting and verifies actual missing/0/1 behavior. Artifact `target/qualification/python-caldav.json`. |
 | Mozilla Thunderbird desktop binary/native CalDAV provider | 157.0.1, SHA512-pinned Mozilla installer; isolated headless Marionette profile | Actual native event/VTODO creation, updates/completion, recurrence, alarm/extension round trips and deletion/sync passed. Four-resource same-object Thunderbird→Python→Thunderbird→Python checks cover all-day exclusive ends, floating values, detached exceptions/EXDATE and task completion timestamps. Both clients passed against source `47b3543` with the compatibility setting omitted and actual depth behavior recorded. [Native result](https://github.com/busystack/caldav-server/blob/f3ba60d360117c44b3dfeb6dc9848778a98ef06a/qualification/evidence/correction-final47-thunderbird.json) and dummy ICS fixtures qualify the real desktop provider; that provider profile does not itself qualify graphical setup. |
-| Chromium virtual authenticator | Playwright1.61.1 / Chromium149.0.7827.55 | Current root/default, explicit strict, Nginx /team and distinct-site Keycloak account/groups/recovery profiles passed, together with local/federated HTTPS restore. See the source/artifact/configuration records in the qualification index; no physical-authenticator claim. |
+| Chromium virtual authenticator | Playwright1.61.1 / Chromium149.0.7827.55 | Historical root/default, explicit strict, Nginx /team and distinct-site Keycloak account/groups/recovery profiles passed, together with local/federated HTTPS restore. See the source/artifact/configuration records in the qualification index; no physical-authenticator claim. |
 | Real disposable Keycloak | 26.8.1, pinned official distribution | HTTPS provider/code/nonce/PKCE, linking, disable/outage/freshness and local-mode independence passed; final combined suite and cross-site browser/restore runs are separately recorded. |
 | DAVx⁵, Apple Calendar, Evolution | No qualified version | Unexecuted; no compatibility or task claim. |
 

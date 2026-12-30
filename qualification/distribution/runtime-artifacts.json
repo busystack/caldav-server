@@ -45,9 +45,9 @@
       "url": "https://repo.maven.apache.org/maven2/com/nimbusds/content-type/2.3/content-type-2.3.jar"
     },
     "dav-server-common-0.1.0.jar": {
-      "sha256": "038169066e7294379eb9e57e11afc6c7cd5aae44838c0edbedba4486d63f87fb",
-      "url": "https://github.com/busystack/dav-server-common/actions/artifacts/18238028790",
-      "source": "3d56948f80992ee945dbce61f357064e24a3affb"
+      "sha256": "ce3b039c8356d25c330987eeb6c1ed6862e7095f3ee6185dd5d882c56f1ed467",
+      "url": "https://github.com/busystack/dav-server-common/actions/artifacts/18240496509",
+      "source": "08ee45b88586a641107086427689118be68ba9c8"
     },
     "flyway-core-12.4.0.jar": {
       "sha256": "c3f93df1f3e0c9d14652adb5ade97401f2ede503859ac693c2af5c06e2797799",

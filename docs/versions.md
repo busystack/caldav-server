@@ -48,6 +48,13 @@ Residual qualification on 2026-10-29 found HIGH [CVE-2026-111497](https://ubuntu
 
 The current official Temurin image includes `apt` and `libapt-pkg7.0` at Ubuntu's fixed 3.2.1ubuntu0.1 version. The application, CI installer and optional Keycloak fixture take Java from this same digest. The Java executable SHA-256 is `119be7dc09c11c805f4face21d268d4b05f807a56d5c6fca1956fc35f6d2c35b`. [Ubuntu security notice USN-8996-1](https://ubuntu.com/security/notices/USN-8996-1)
 
+The runtime Dockerfile applies signed Ubuntu maintenance packages from
+the Resolute repository to that pinned base. It pins libc6, libc-bin,
+libc-gconv-modules-extra and locales to 2.43-2ubuntu2.9 and login.defs
+and passwd to 1:4.17.4-2ubuntu3.2. Rebuild and scan the final image
+when changing the base digest or those package versions. A missing version
+must fail the build.
+
 The supported developer build runs the Maven wrapper with the selected JDK and passes the verified JAR to Docker. The runtime image uses the same pinned Temurin release; no Maven builder image is needed.
 
 The Keycloak fixture copies the pinned official distribution onto the pinned Temurin JDK for a consistent test runtime. No Keycloak application code is changed. The production deployment does not contain Keycloak. Browser certificate tooling is pinned to Ubuntu `libnss3-tools=2:3.98-1ubuntu0.3`; generated certificates and trust databases exist only in disposable private fixture directories.

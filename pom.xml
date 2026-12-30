@@ -21,6 +21,16 @@
         </repository>
       </repositories>
     </profile>
+    <profile>
+      <id>published-common</id>
+      <activation><property><name>!env.BUSYSTACK_DAV_STAGE</name></property></activation>
+      <repositories>
+        <repository><id>busystack-release</id><url>https://maven.pkg.github.com/busystack/dav-server-common</url>
+          <releases><checksumPolicy>fail</checksumPolicy></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
   </profiles>
   <dependencies>
     <dependency><groupId>org.busystack</groupId><artifactId>dav-server-common</artifactId><version>0.1.0</version></dependency>
