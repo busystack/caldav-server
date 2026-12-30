@@ -71,7 +71,9 @@ final class DavPrivileges {
   }
 
   static List<QName> effective(DavNode.Kind kind, String permission) {
-    boolean owner = permission.equals("OWNER"), writable = !permission.equals("READ");
+    if (permission.equals("FREE_BUSY")) return List.of(c("read-free-busy"));
+    boolean owner = permission.equals("OWNER");
+    boolean writable = owner || permission.equals("WRITE");
     List<QName> result = new ArrayList<>(List.of(d("read")));
     if (kind != DavNode.Kind.PRINCIPAL) result.add(c("read-free-busy"));
     if (writable && writableCalendarNamespace(kind)) result.add(d("write"));

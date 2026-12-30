@@ -1247,7 +1247,7 @@ public class DavStore {
   }
 
   private void requireWrite(UUID actor, UUID id) {
-    if ("READ".equals(permission(actor, id)))
+    if (!Set.of("OWNER", "WRITE").contains(permission(actor, id)))
       throw new StoreException(
           StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.WRITE, id);
   }

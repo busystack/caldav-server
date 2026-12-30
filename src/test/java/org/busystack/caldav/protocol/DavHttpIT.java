@@ -3247,6 +3247,8 @@ class DavHttpIT {
 
   @Test
   void freeBusyOnlyGrantsExposeIntervalsWithoutCalendarObjects() throws Exception {
+    assertThat(DavPrivileges.effective(DavNode.Kind.CALENDAR, "FREE_BUSY"))
+        .containsExactly(DavXml.c("read-free-busy"));
     String calendar = create("availability-only", "VEVENT");
     String resource = calendar + "private.ics";
     assertThat(send("PUT", resource, event("private-uid", "Private appointment")).statusCode())
