@@ -323,7 +323,7 @@ public class CalendarStore {
   public void delete(UUID actor, UUID collectionId, String name, WriteCondition condition) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     Collection c = lock(collectionId);
-    authorize(actor, c, true);
+    authorize(actor, c, StoreException.RequiredAccess.WRITE);
     Resource old = resource(collectionId, name);
     condition.check(
         old == null ? null : old.etag(), old != null, old == null ? null : old.modifiedAt());
