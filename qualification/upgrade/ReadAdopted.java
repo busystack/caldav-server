@@ -13,6 +13,7 @@ import java.security.Principal;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 import org.busystack.caldav.BusyStackApplication;
 import org.busystack.dav.account.AccountService;
 import org.busystack.dav.security.BrowserFlowStore;

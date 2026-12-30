@@ -67,7 +67,7 @@ jobs:
         run: |
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          75dac064ad37606e1d66a3390bf99437f96e167c4d6bbdd06af0bea7e660f8bf  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          9cd129934f5bdf0ea080452db0a3a66c2f9e20b6e33ab2b2faec47900f7e9c3a  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
