@@ -196,6 +196,7 @@ final class DavController {
           QName privilege =
               switch (ex.requiredAccess()) {
                 case READ -> d("read");
+                case FREE_BUSY -> c("read-free-busy");
                 case WRITE -> d("write");
                 case OWNER -> d("write-acl");
               };
@@ -692,7 +693,10 @@ final class DavController {
     boolean freeBusyRequest = is(root, CAL, "free-busy-query");
     DavNode node;
     try {
-      node = resources.resolve(actor, parts);
+      node =
+          freeBusyRequest
+              ? resources.resolveForFreeBusy(actor, parts)
+              : resources.resolve(actor, parts);
     } catch (StoreException failure) {
       if (freeBusyRequest && failure.kind() == StoreException.Kind.FORBIDDEN)
         return error(404, null);
@@ -910,9 +914,9 @@ final class DavController {
                     candidate ->
                         new CalendarFreeBusy.Source(
                             CalendarContent.parse(
-                                resources.content(actor, candidate).resource().content(), "VEVENT"),
+                                candidate.resource().content(), "VEVENT"),
                             timezones.computeIfAbsent(
-                                candidate.collectionId(), id -> timezone(actor, candidate, null))))
+                                candidate.collectionId(), id -> freeBusyTimezone(actor, id))))
                 .iterator();
     var periods = new CalendarFreeBusy(QueryLimits.defaults()).querySources(parsed, range);
     var calendar = new net.fortuna.ical4j.model.Calendar();
@@ -934,6 +938,13 @@ final class DavController {
     return ResponseEntity.ok()
         .header("Content-Type", "text/calendar; charset=utf-8")
         .body(calendar.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  private FloatingTimezone freeBusyTimezone(UUID actor, UUID collection) {
+    String value = store.freeBusyTimezone(actor, collection);
+    return value == null
+        ? FloatingTimezone.of(ZoneOffset.UTC)
+        : FloatingTimezone.parse(parse(value.getBytes(StandardCharsets.UTF_8)).getTextContent());
   }
 
   private static Map<UUID, FloatingTimezone> timezoneCache() {

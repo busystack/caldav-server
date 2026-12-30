@@ -3204,6 +3204,57 @@ class DavHttpIT {
   }
 
   @Test
+  void freeBusyOnlyGrantsExposeIntervalsWithoutCalendarObjects() throws Exception {
+    String calendar = create("availability-only", "VEVENT");
+    String resource = calendar + "private.ics";
+    assertThat(send("PUT", resource, event("private-uid", "Private appointment")).statusCode())
+        .isEqualTo(201);
+    String report =
+        "<C:free-busy-query xmlns:C='urn:ietf:params:xml:ns:caldav'>"
+            + "<C:time-range start='20261027T000000Z' end='20261028T000000Z'/></C:free-busy-query>";
+    assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
+        .isEqualTo(404);
+    String freeBusy = "<D:privilege><C:read-free-busy/></D:privilege>";
+    assertThat(send("ACL", calendar, aclBody(aclGrant(bob, freeBusy))).statusCode())
+        .isEqualTo(200);
+    UUID id = jdbc.queryForObject(
+        "SELECT id FROM public.collections WHERE owner_id=? AND name='availability-only'",
+        UUID.class, alice);
+    String sharedHome = "/calendars/" + bob + "/";
+    String shared = sharedHome + id + "/";
+    var acl = send("PROPFIND", calendar, propRequest("<D:acl/>"), "Depth", "0");
+    assertThat(acl.body()).contains("read-free-busy");
+    for (String target : List.of(calendar, shared, sharedHome)) {
+      var result = sendAs("REPORT", target, report, bobAuth,
+          "Depth", target.equals(sharedHome) ? "infinity" : "1");
+      assertThat(result.statusCode()).isEqualTo(200);
+      assertThat(result.body()).contains("20261027T100000Z/20261027T110000Z")
+          .doesNotContain("Private appointment", "private-uid", "private.ics");
+    }
+    assertThat(sendAs("PROPFIND", sharedHome, propRequest("<D:displayname/>"), bobAuth,
+        "Depth", "1").body()).doesNotContain(id.toString(), "availability-only");
+    assertThat(sendAs("GET", shared + "private.ics", "", bobAuth).statusCode()).isIn(403, 404);
+    assertThat(sendAs("REPORT", shared, query("<C:comp-filter name='VEVENT'/>"), bobAuth,
+        "Depth", "1").statusCode()).isIn(403, 404);
+    assertThat(sendAs("REPORT", shared, sync("", 20), bobAuth, "Depth", "0").statusCode())
+        .isIn(403, 404);
+    assertThat(sendAs("PUT", shared + "new.ics", event("new", "No write"), bobAuth).statusCode())
+        .isIn(403, 404);
+    UUID group = groupDirectory.create(groupAdministrator(), "Availability group", java.util.Set.of("bob"));
+    assertThat(send("ACL", calendar, aclBody(aclGrant(group, freeBusy))).statusCode())
+        .isEqualTo(200);
+    assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
+        .isEqualTo(200);
+    String read = "<D:privilege><D:read/></D:privilege>";
+    assertThat(send("ACL", calendar, aclBody(aclGrant(group, freeBusy) + aclGrant(bob, read)))
+        .statusCode()).isEqualTo(200);
+    assertThat(sendAs("GET", shared + "private.ics", "", bobAuth).statusCode()).isEqualTo(200);
+    assertThat(send("ACL", calendar, aclBody("")).statusCode()).isEqualTo(200);
+    assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
   void abstractAclGrantsFailAtomicallyAndEffectivePrivilegesAreNonabstract() throws Exception {
     String calendar = create("model", "VEVENT");
     send("PUT", calendar + "one.ics", event("model", "One"));
@@ -3219,9 +3270,8 @@ class DavHttpIT {
             "read-current-user-privilege-set",
             "write-properties",
             "bind",
-            "unbind",
-            "C:read-free-busy")) {
-      String element = abstractName.startsWith("C:") ? abstractName : "D:" + abstractName;
+            "unbind")) {
+      String element = "D:" + abstractName;
       var failure =
           send(
               "ACL",

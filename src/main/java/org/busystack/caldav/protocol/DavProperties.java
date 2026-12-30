@@ -335,8 +335,7 @@ final class DavProperties {
         reports.add(d("principal-match"));
       if (DavPrivileges.calendarReports(node.kind()))
         reports.addAll(List.of(c("calendar-query"), c("calendar-multiget")));
-      if (Set.of(DavNode.Kind.CALENDAR, DavNode.Kind.FOLDER, DavNode.Kind.HOME)
-          .contains(node.kind())) reports.add(c("free-busy-query"));
+      if (node.collection()) reports.add(c("free-busy-query"));
       if (node.kind() == DavNode.Kind.CALENDAR) reports.add(d("sync-collection"));
       for (QName report : reports) add(add(add(value, d("supported-report")), d("report")), report);
       return value;
@@ -494,7 +493,8 @@ final class DavProperties {
         Element ace = add(value, d("ace"));
         text(add(ace, d("principal")), d("href"), principal(member.account()));
         Element grant = add(ace, d("grant"));
-        for (QName privilege : List.of(d("read"))) add(add(grant, d("privilege")), privilege);
+        add(add(grant, d("privilege")),
+            member.permission().equals("FREE_BUSY") ? c("read-free-busy") : d("read"));
         if (member.permission().equals("WRITE")) add(add(grant, d("privilege")), d("write"));
         if (node.kind() == DavNode.Kind.RESOURCE)
           text(

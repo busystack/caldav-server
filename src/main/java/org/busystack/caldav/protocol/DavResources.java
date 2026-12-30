@@ -25,6 +25,14 @@ final class DavResources {
   }
 
   DavNode resolve(UUID actor, List<String> parts) {
+    return resolve(actor, parts, false);
+  }
+
+  DavNode resolveForFreeBusy(UUID actor, List<String> parts) {
+    return resolve(actor, parts, true);
+  }
+
+  private DavNode resolve(UUID actor, List<String> parts, boolean freeBusy) {
     if (parts.isEmpty()) return new DavNode(parts, DavNode.Kind.ROOT, actor, null, null);
     if (parts.getFirst().equals("principals")) {
       if (parts.size() == 1) return new DavNode(parts, DavNode.Kind.PRINCIPALS, actor, null, null);
@@ -41,13 +49,14 @@ final class DavResources {
     if (!parts.getFirst().equals("calendars")) throw new DavException(404, null);
     if (parts.size() == 1) return new DavNode(parts, DavNode.Kind.CALENDARS, actor, null, null);
     UUID home = uuid(parts.get(1));
-    if (!home.equals(actor))
+    if (!home.equals(actor) && (!freeBusy || parts.size() == 2))
       throw new DavException(
           403, DavXml.d("need-privileges"), paths.href(parts, parts.size() == 2), DavXml.d("read"));
     if (parts.size() == 2) return new DavNode(parts, DavNode.Kind.HOME, home, null, null);
     String relative = String.join("/", parts.subList(2, parts.size()));
     try {
-      var entry = store.resolve(actor, home, relative);
+      var entry =
+          freeBusy ? store.resolveForFreeBusy(actor, home, relative) : store.resolve(actor, home, relative);
       return new DavNode(
           parts,
           entry.binding().calendar() ? DavNode.Kind.CALENDAR : DavNode.Kind.FOLDER,
@@ -57,7 +66,7 @@ final class DavResources {
     } catch (StoreException ex) {
       if (ex.kind() != StoreException.Kind.NOT_FOUND) throw ex;
     }
-    if (parts.size() < 4) throw new DavException(404, null);
+    if (parts.size() < 4 || !home.equals(actor)) throw new DavException(404, null);
     String parent = String.join("/", parts.subList(2, parts.size() - 1));
     var entry = store.resolve(actor, home, parent);
     if (!entry.binding().calendar()) throw new DavException(404, null);
@@ -87,6 +96,10 @@ final class DavResources {
   }
 
   List<DavNode> children(UUID actor, DavNode parent) {
+    return children(actor, parent, false);
+  }
+
+  private List<DavNode> children(UUID actor, DavNode parent, boolean freeBusy) {
     List<DavNode> result = new ArrayList<>();
     switch (parent.kind()) {
       case ROOT -> {
@@ -105,7 +118,11 @@ final class DavResources {
       }
       case CALENDARS -> result.add(resolve(actor, List.of("calendars", actor.toString())));
       case HOME, FOLDER -> {
-        for (var entry : store.children(actor, parent.principal(), parent.relativePath())) {
+        var entries =
+            freeBusy
+                ? store.childrenForFreeBusy(actor, parent.principal(), parent.relativePath())
+                : store.children(actor, parent.principal(), parent.relativePath());
+        for (var entry : entries) {
           List<String> segments =
               new ArrayList<>(List.of("calendars", parent.principal().toString()));
           segments.addAll(List.of(entry.binding().path().split("/")));
@@ -161,7 +178,7 @@ final class DavResources {
   }
 
   Iterable<DavNode> candidates(
-      UUID actor, DavNode root, int depth, boolean content, boolean eventsOnly) {
+      UUID actor, DavNode root, int depth, boolean content, boolean freeBusy) {
     return () ->
         new java.util.Iterator<>() {
           record Frame(java.util.Iterator<DavNode> nodes, int depth) {}
@@ -184,13 +201,13 @@ final class DavResources {
               if (node.kind() == DavNode.Kind.RESOURCE) {
                 ready = node;
               } else if (node.collection() && frame.depth() > 0) {
-                if (eventsOnly
+                if (freeBusy
                     && node.kind() == DavNode.Kind.CALENDAR
                     && !node.entry().collection().component().equals("VEVENT")) continue;
                 var iterator =
                     node.kind() == DavNode.Kind.CALENDAR
-                        ? calendarChildren(actor, node, content)
-                        : children(actor, node).iterator();
+                        ? calendarChildren(actor, node, content, freeBusy)
+                        : children(actor, node, freeBusy).iterator();
                 frames.push(new Frame(iterator, frame.depth() - 1));
               }
             }
@@ -207,7 +224,7 @@ final class DavResources {
   }
 
   private java.util.Iterator<DavNode> calendarChildren(
-      UUID actor, DavNode calendar, boolean content) {
+      UUID actor, DavNode calendar, boolean content, boolean freeBusy) {
     return new java.util.Iterator<>() {
       List<DavNode> batch = List.of();
       int position;
@@ -218,7 +235,10 @@ final class DavResources {
         if (position == batch.size() && !complete) {
           batch =
               content
-                  ? calendars.resourceBatch(actor, calendar.collectionId(), after).stream()
+                  ? (freeBusy
+                          ? calendars.freeBusyBatch(actor, calendar.collectionId(), after)
+                          : calendars.resourceBatch(actor, calendar.collectionId(), after))
+                      .stream()
                       .map(item -> candidate(calendar, item.metadata(), item))
                       .toList()
                   : calendars.metadataBatch(actor, calendar.collectionId(), after, 128).stream()

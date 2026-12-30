@@ -111,7 +111,7 @@ public class CalendarStore {
   public List<Collection> collections(UUID actor) {
     requireEnabled(actor);
     return jdbc.query(
-        "SELECT c.* FROM collections c WHERE c.owner_id=? OR EXISTS (SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=?) ORDER BY c.id",
+        "SELECT c.* FROM collections c WHERE c.owner_id=? OR EXISTS (SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=? AND m.permission<>'FREE_BUSY') ORDER BY c.id",
         CalendarStore::collection,
         actor,
         actor);
@@ -152,8 +152,14 @@ public class CalendarStore {
 
   public Collection collection(UUID actor, UUID id) {
     Collection c = find(id);
-    authorize(actor, c, false);
+    authorize(actor, c, StoreException.RequiredAccess.READ);
     return c;
+  }
+
+  Collection freeBusyCollection(UUID actor, UUID collectionId) {
+    Collection collection = find(collectionId);
+    authorize(actor, collection, StoreException.RequiredAccess.FREE_BUSY);
+    return collection;
   }
 
   public Resource get(UUID actor, UUID collectionId, String name) {
@@ -178,6 +184,10 @@ public class CalendarStore {
   public List<Metadata> metadataBatch(UUID actor, UUID collectionId, String after, int limit) {
     if (limit < 1 || limit > 10001) throw new IllegalArgumentException("Invalid metadata batch");
     collection(actor, collectionId);
+    return metadataBatchAuthorized(collectionId, after, limit);
+  }
+
+  private List<Metadata> metadataBatchAuthorized(UUID collectionId, String after, int limit) {
     return jdbc.query(
         "SELECT name,uid,etag,revision,updated_at,octet_length(content) AS content_length FROM calendar_resources WHERE collection_id=? AND name COLLATE \"C\">? COLLATE \"C\" ORDER BY name COLLATE \"C\" LIMIT ?",
         CalendarStore::readMetadata,
@@ -199,7 +209,18 @@ public class CalendarStore {
 
   /** Fetch a bounded query batch after one authorization check, without per-object lookups. */
   public List<Resource> resourceBatch(UUID actor, UUID collectionId, String after) {
-    var metadata = metadataBatch(actor, collectionId, after, 16);
+    collection(actor, collectionId);
+    return resourceBatchAuthorized(collectionId, after);
+  }
+
+  /** This body batch is internal to the free/busy query, which emits intervals only. */
+  public List<Resource> freeBusyBatch(UUID actor, UUID collectionId, String after) {
+    freeBusyCollection(actor, collectionId);
+    return resourceBatchAuthorized(collectionId, after);
+  }
+
+  private List<Resource> resourceBatchAuthorized(UUID collectionId, String after) {
+    var metadata = metadataBatchAuthorized(collectionId, after, 16);
     List<String> names = new ArrayList<>();
     long selectedBytes = 0;
     for (var item : metadata) {
@@ -251,7 +272,7 @@ public class CalendarStore {
           org.busystack.caldav.calendar.CalendarValidationException.Reason.INVALID_DATA);
     if (content.length > 1048576) throw new StoreException(StoreException.Kind.LIMIT);
     Collection c = lock(collectionId);
-    authorize(actor, c, true);
+    authorize(actor, c, StoreException.RequiredAccess.WRITE);
     DavNamespace.resourceBindings(jdbc, collectionId, name);
     var accepted = admission.admit(content, c.component());
     var parsed = accepted.parsed();
@@ -628,7 +649,7 @@ public class CalendarStore {
       throw new StoreException(StoreException.Kind.FORBIDDEN);
   }
 
-  private void authorize(UUID actor, Collection c, boolean write) {
+  private void authorize(UUID actor, Collection c, StoreException.RequiredAccess access) {
     requireEnabled(actor);
     if (c.owner().equals(actor)) return;
     List<String> permissions =
@@ -637,12 +658,10 @@ public class CalendarStore {
             String.class,
             c.id(),
             actor);
-    if (permissions.isEmpty())
-      throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, c.id());
-    if (write && !"WRITE".equals(permissions.getFirst()))
-      throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.WRITE, c.id());
+    if (permissions.isEmpty()
+        || access == StoreException.RequiredAccess.READ && permissions.getFirst().equals("FREE_BUSY")
+        || access == StoreException.RequiredAccess.WRITE && !permissions.getFirst().equals("WRITE"))
+      throw new StoreException(StoreException.Kind.FORBIDDEN, access, c.id());
   }
 
   private Resource resource(UUID collectionId, String name) {

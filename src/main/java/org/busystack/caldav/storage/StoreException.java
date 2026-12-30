@@ -16,6 +16,7 @@ public class StoreException extends RuntimeException {
 
   public enum RequiredAccess {
     READ,
+    FREE_BUSY,
     WRITE,
     OWNER
   }

@@ -34,7 +34,7 @@ final class DavPrivileges {
     List<Privilege> reads = new ArrayList<>();
     reads.add(leaf(d("read-current-user-privilege-set"), "Read current privileges", true));
     if (calendarReports(kind))
-      reads.add(leaf(c("read-free-busy"), "Read free/busy information", true));
+      reads.add(leaf(c("read-free-busy"), "Read free/busy information", false));
     privileges.add(
         new Privilege(d("read"), "Read calendar data and permitted properties", false, reads));
     if (calendarReports(kind)) {
@@ -73,6 +73,7 @@ final class DavPrivileges {
   static List<QName> effective(DavNode.Kind kind, String permission) {
     boolean owner = permission.equals("OWNER"), writable = !permission.equals("READ");
     List<QName> result = new ArrayList<>(List.of(d("read")));
+    if (calendarReports(kind)) result.add(c("read-free-busy"));
     if (writable && calendarReports(kind)) result.add(d("write"));
     if (owner) {
       result.add(d("read-acl"));
@@ -88,7 +89,9 @@ final class DavPrivileges {
       if (supported == null) throw new DavException(403, d("not-supported-privilege"));
       if (supported.abstractPrivilege()) throw new DavException(403, d("no-abstract"));
     }
-    if (!grants.contains(d("read")) || !Set.of(d("read"), d("write")).containsAll(grants))
+    if (grants.equals(Set.of(c("read-free-busy")))) return "FREE_BUSY";
+    if (!grants.contains(d("read"))
+        || !Set.of(d("read"), d("write"), c("read-free-busy")).containsAll(grants))
       throw new DavException(403, d("no-ace-conflict"));
     return grants.contains(d("write")) ? "WRITE" : "READ";
   }

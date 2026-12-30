@@ -74,6 +74,14 @@ public class DavStore {
   }
 
   public Entry resolve(UUID actor, UUID home, String path) {
+    return resolve(actor, home, path, false);
+  }
+
+  public Entry resolveForFreeBusy(UUID actor, UUID home, String path) {
+    return resolve(actor, home, path, true);
+  }
+
+  private Entry resolve(UUID actor, UUID home, String path, boolean freeBusy) {
     requireEnabled(actor);
     checkPath(path, true);
     if (path.isEmpty()) {
@@ -98,24 +106,43 @@ public class DavStore {
       if (!actor.equals(home)) forbidden();
       return new Entry(binding, null, "OWNER");
     }
-    var collection = calendars.collection(actor, binding.collectionId());
-    return new Entry(binding, collection, permission(actor, collection.id()));
+    var collection =
+        freeBusy
+            ? calendars.freeBusyCollection(actor, binding.collectionId())
+            : calendars.collection(actor, binding.collectionId());
+    return new Entry(binding, collection, effectivePermission(actor, collection));
   }
 
   public List<Entry> children(UUID actor, UUID home, String path) {
-    Entry parent = resolve(actor, home, path);
+    return children(actor, home, path, false);
+  }
+
+  public List<Entry> childrenForFreeBusy(UUID actor, UUID home, String path) {
+    return children(actor, home, path, true);
+  }
+
+  private List<Entry> children(UUID actor, UUID home, String path, boolean freeBusy) {
+    Entry parent = resolve(actor, home, path, freeBusy);
     if (parent.binding().calendar()) return List.of();
     List<String> paths =
         jdbc.queryForList(
-            "SELECT path FROM dav_bindings WHERE home_id=? AND left(path,?)=? AND position('/' in substring(path from ?))=0 ORDER BY path LIMIT ?",
+            """
+            SELECT b.path FROM public.dav_bindings b
+            LEFT JOIN public.collection_effective_members e
+              ON e.collection_id=b.collection_id AND e.account_id=b.home_id
+            WHERE b.home_id=? AND left(b.path,?)=? AND position('/' in substring(b.path from ?))=0
+              AND (? OR e.permission IS DISTINCT FROM 'FREE_BUSY')
+            ORDER BY b.path LIMIT ?
+            """,
             String.class,
             home,
             characters(prefix(path)),
             prefix(path),
             characters(prefix(path)) + 1,
+            freeBusy,
             MAX_ROWS + 1);
     bounded(paths.size());
-    return paths.stream().map(child -> resolve(actor, home, child)).toList();
+    return paths.stream().map(child -> resolve(actor, home, child, freeBusy)).toList();
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -180,17 +207,20 @@ public class DavStore {
   }
 
   public String permission(UUID actor, UUID collection) {
-    var stored = calendars.collection(actor, collection);
+    return effectivePermission(actor, calendars.collection(actor, collection));
+  }
+
+  private String effectivePermission(UUID actor, CalendarStore.Collection stored) {
     if (stored.owner().equals(actor)) return "OWNER";
     var permissions =
         jdbc.queryForList(
             "SELECT permission FROM collection_effective_members WHERE collection_id=? AND account_id=?",
             String.class,
-            collection,
+            stored.id(),
             actor);
     if (permissions.isEmpty())
       throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, collection);
+          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, stored.id());
     return permissions.getFirst();
   }
 
@@ -216,7 +246,7 @@ public class DavStore {
     for (Member member : members) {
       if (member.account().equals(actor)
           || !distinct.add(member.account())
-          || !Set.of("READ", "WRITE").contains(member.permission()))
+          || !Set.of("FREE_BUSY", "READ", "WRITE").contains(member.permission()))
         throw new IllegalArgumentException("Invalid collection ACL");
       if (member.group()) {
         if (!isGroupPrincipal(member.account()))
@@ -465,6 +495,15 @@ public class DavStore {
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public String deadProperty(UUID actor, UUID collection, String resourceName, QName name) {
     return deadProperties(actor, collection, resourceName, Set.of(name)).get(name);
+  }
+
+  /** Resolve floating times for free/busy without granting general property access. */
+  public String freeBusyTimezone(UUID actor, UUID collection) {
+    calendars.freeBusyCollection(actor, collection);
+    var name = new QName("urn:ietf:params:xml:ns:caldav", "calendar-timezone");
+    return readProperties(
+        new PropertyTarget("dav_collection_properties", "collection_id=?", List.of(collection)),
+        Set.of(name)).get(name);
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

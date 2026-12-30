@@ -466,7 +466,7 @@ public class GroupService {
           collection,
           group);
     else {
-      if (!Set.of("READ", "WRITE").contains(permission))
+      if (!Set.of("FREE_BUSY", "READ", "WRITE").contains(permission))
         throw org.busystack.dav.management.FormValidation.field(
             "permission", "Choose read-only, read and write, or remove the group grant.");
       jdbc.update(

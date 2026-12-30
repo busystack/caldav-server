@@ -109,7 +109,7 @@ public class PortalService {
         "SELECT "
             + "(SELECT count(*) FROM user_credentials k JOIN user_entities u ON u.id=k.user_entity_user_id WHERE u.account_id=?),"
             + "(SELECT count(*) FROM collections WHERE owner_id=?),"
-            + "(SELECT count(*) FROM collections c JOIN collection_effective_members m ON m.collection_id=c.id WHERE m.account_id=? AND c.owner_id<>?),"
+            + "(SELECT count(*) FROM collections c JOIN collection_effective_members m ON m.collection_id=c.id WHERE m.account_id=? AND c.owner_id<>? AND m.permission<>'FREE_BUSY'),"
             + "(SELECT count(*) FROM dav_credentials WHERE account_id=? AND revoked_at IS NULL AND expires_at>now()),"
             + "(SELECT count(*) FROM account_recovery_codes WHERE account_id=? AND used_at IS NULL AND revoked_at IS NULL AND recovery_epoch=(SELECT recovery_epoch FROM system_state WHERE id=1) AND expires_at>now())",
         (rs, row) ->
@@ -149,7 +149,7 @@ public class PortalService {
                 + "LEFT JOIN collection_effective_members e ON e.collection_id=c.id AND e.account_id=? "
                 + "LEFT JOIN dav_collection_properties d ON d.collection_id=c.id AND d.namespace='urn:ietf:params:xml:ns:caldav' AND d.name='calendar-description' "
                 + "LEFT JOIN dav_collection_properties k ON k.collection_id=c.id AND k.namespace='http://apple.com/ns/ical/' AND k.name='calendar-color' "
-                + "WHERE (c.owner_id=b.home_id OR e.account_id IS NOT NULL)"
+                + "WHERE (c.owner_id=b.home_id OR e.permission IN ('READ','WRITE'))"
                 + restriction
                 + " AND strpos(lower(c.name),lower(?))>0 ORDER BY lower(c.name),c.id LIMIT 51 OFFSET ?",
             (rs, row) ->
@@ -390,6 +390,7 @@ public class PortalService {
   public static String accessLabel(String permission) {
     return switch (permission) {
       case "OWNER" -> "Owner";
+      case "FREE_BUSY" -> "Free/busy only";
       case "WRITE" -> "Read and write";
       default -> "Read-only";
     };
