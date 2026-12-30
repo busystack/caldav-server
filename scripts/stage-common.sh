@@ -14,6 +14,8 @@ sha256sum --check <<'EXPECTED'
 2ebcb9e4b5144502ac84d14b0696e70d285de2aac0eed8d72a550418e3f4c36b  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
 254467c728a71ab1988d430c8ff35396a92fdcb1ae9e4306042b36e15e82f2b9  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
 EXPECTED
-echo "BUSYSTACK_DAV_STAGE=$stage" >> "$GITHUB_ENV"
-echo "MAVEN_OPTS=-Dmaven.repo.local=$cache" >> "$GITHUB_ENV"
-echo "BUSYSTACK_DAV_CACHE=$cache" >> "$GITHUB_ENV"
+{
+  echo "BUSYSTACK_DAV_STAGE=$stage"
+  echo "MAVEN_OPTS=-Dmaven.repo.local=$cache"
+  echo "BUSYSTACK_DAV_CACHE=$cache"
+} >> "$GITHUB_ENV"
