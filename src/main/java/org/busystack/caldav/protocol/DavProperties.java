@@ -73,7 +73,7 @@ final class DavProperties {
   DavProperties(
       DavStore store,
       CalendarStore calendars,
-      org.busystack.caldav.config.DeploymentProperties deployment) {
+      org.busystack.dav.config.DeploymentProperties deployment) {
     this.store = store;
     this.calendars = calendars;
     this.paths = new DavPaths(deployment);

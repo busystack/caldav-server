@@ -154,6 +154,11 @@ jobs:
         run: |
           ./mvnw --batch-mode --no-transfer-progress -DskipTests package
           python3 -m unittest discover -s qualification/security -p 'test_*.py'
+      - name: Show pending formatter changes after a rejected build
+        if: failure()
+        run: |
+          ./mvnw -B -ntp spotless:apply
+          git diff --no-color -U0 -- src/main/java src/test/java
       - name: Verify known-vulnerable package is detected
         run: |
           if python3 scripts/check-advisories.py --sbom qualification/security/positive-control.cdx.json --output target/osv-positive-control.json; then
@@ -176,6 +181,8 @@ jobs:
       - name: Compare the packaged dependencies with new downloads from Maven Central
         if: always() && hashFiles('target/*.jar') != ''
         run: python3 scripts/review-runtime-lock.py
+      - name: Rehearse V19 identity adoption with isolated executable classpaths
+        run: bash scripts/verify-identity-upgrade.sh
       - name: Additional NVD audit when feed credential is configured
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}

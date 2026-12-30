@@ -7,7 +7,7 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
-import org.busystack.caldav.account.AccountService;
+import org.busystack.dav.account.AccountService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

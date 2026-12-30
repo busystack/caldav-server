@@ -3,10 +3,11 @@ package org.busystack.caldav.management;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.busystack.caldav.account.AccountService;
-import org.busystack.caldav.security.IssuanceIntents;
-import org.busystack.caldav.security.RecentAuthentication;
 import org.busystack.caldav.storage.CalendarStore;
+import org.busystack.dav.account.AccountService;
+import org.busystack.dav.management.FormValidation;
+import org.busystack.dav.security.IssuanceIntents;
+import org.busystack.dav.security.RecentAuthentication;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -45,18 +46,18 @@ public class ManagementService {
 
   private final AccountService accounts;
   private final IssuanceIntents intents;
-  private final org.busystack.caldav.security.audit.SecurityAudit audit;
+  private final org.busystack.dav.security.audit.SecurityAudit audit;
   private final CalendarStore calendars;
   private final JdbcTemplate jdbc;
-  private final org.busystack.caldav.security.session.SessionSecurity sessions;
+  private final org.busystack.dav.security.session.SessionSecurity sessions;
 
   public ManagementService(
       AccountService accounts,
       CalendarStore calendars,
       JdbcTemplate jdbc,
-      org.busystack.caldav.security.session.SessionSecurity sessions,
+      org.busystack.dav.security.session.SessionSecurity sessions,
       IssuanceIntents intents,
-      org.busystack.caldav.security.audit.SecurityAudit audit) {
+      org.busystack.dav.security.audit.SecurityAudit audit) {
     this.accounts = accounts;
     this.calendars = calendars;
     this.jdbc = jdbc;
@@ -228,8 +229,8 @@ public class ManagementService {
     var issued = issue(auth, label, days);
     audit.record(
         account.id(),
-        org.busystack.caldav.security.audit.SecurityAudit.Action.APPLICATION_PASSWORD_ISSUED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.Action.APPLICATION_PASSWORD_ISSUED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
         null);
     intents.consume(claim, issued.id());
     return new CredentialResult(issued, issued.id());

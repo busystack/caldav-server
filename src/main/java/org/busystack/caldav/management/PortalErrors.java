@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.management.FormValidation;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.ui.Model;
@@ -21,9 +22,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
       PortabilityController.class,
       ReviewFormController.class,
       OperationalDiagnostics.class,
-      org.busystack.caldav.security.oauth.OAuthManagementController.class,
-      org.busystack.caldav.security.passkey.PasskeyPages.class,
-      org.busystack.caldav.security.session.SessionController.class
+      org.busystack.dav.security.oauth.OAuthManagementController.class,
+      org.busystack.dav.security.passkey.PasskeyPages.class,
+      org.busystack.dav.security.session.SessionController.class
     })
 public class PortalErrors {
   private final FormRecovery forms;
@@ -37,6 +38,7 @@ public class PortalErrors {
   @ExceptionHandler({
     IllegalArgumentException.class,
     StoreException.class,
+    org.busystack.dav.identity.IdentityFailure.class,
     DataAccessException.class,
     org.springframework.transaction.TransactionException.class,
     org.busystack.caldav.calendar.CalendarValidationException.class,
@@ -53,6 +55,8 @@ public class PortalErrors {
       HttpServletResponse response,
       Model model,
       org.springframework.security.core.Authentication auth) {
+    if (failure instanceof org.busystack.dav.identity.IdentityFailure identity)
+      failure = new StoreException(StoreException.Kind.valueOf(identity.kind().name()));
     pages.layout(auth, request, model);
     Map<String, String> errors = null;
     if (failure instanceof FormValidation invalid) errors = invalid.errors();

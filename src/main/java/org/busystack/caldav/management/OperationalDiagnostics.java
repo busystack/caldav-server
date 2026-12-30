@@ -2,7 +2,7 @@ package org.busystack.caldav.management;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.concurrent.TimeUnit;
-import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.config.DeploymentProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -16,7 +16,7 @@ public final class OperationalDiagnostics {
   private final JdbcTemplate jdbc;
   private final MeterRegistry meters;
   private final DeploymentProperties deployment;
-  private final org.busystack.caldav.config.OperationalProblems problems;
+  private final org.busystack.dav.config.OperationalProblems problems;
   private final org.springframework.beans.factory.ObjectProvider<
           org.springframework.boot.info.BuildProperties>
       builds;
@@ -26,7 +26,7 @@ public final class OperationalDiagnostics {
       JdbcTemplate jdbc,
       MeterRegistry meters,
       DeploymentProperties deployment,
-      org.busystack.caldav.config.OperationalProblems problems,
+      org.busystack.dav.config.OperationalProblems problems,
       org.springframework.beans.factory.ObjectProvider<
               org.springframework.boot.info.BuildProperties>
           builds) {

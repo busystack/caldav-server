@@ -1,5 +1,6 @@
 package org.busystack.caldav.management;
 
+import org.busystack.dav.management.FormValidation;
 import static org.assertj.core.api.Assertions.*;
 
 import java.net.URI;
@@ -9,11 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.*;
-import org.busystack.caldav.account.AccountService;
-import org.busystack.caldav.security.session.SessionSecurity;
 import org.busystack.caldav.sharing.GroupService;
 import org.busystack.caldav.storage.*;
 import org.busystack.caldav.testing.*;
+import org.busystack.dav.account.AccountService;
+import org.busystack.dav.security.session.SessionSecurity;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -62,11 +63,11 @@ class PortalManagementIT {
   @Autowired CalendarStore calendars;
   @Autowired DavStore dav;
   @Autowired GroupService groups;
-  @Autowired org.busystack.caldav.config.OperationalProblems problems;
+  @Autowired org.busystack.dav.config.OperationalProblems problems;
   @Autowired JdbcTemplate jdbc;
-  @Autowired org.busystack.caldav.security.IssuanceIntents issuance;
-  @Autowired org.busystack.caldav.security.recovery.RecoveryService recovery;
-  @Autowired org.busystack.caldav.security.oauth.OAuthClientService oauthClients;
+  @Autowired org.busystack.dav.security.IssuanceIntents issuance;
+  @Autowired org.busystack.dav.security.recovery.RecoveryService recovery;
+  @Autowired org.busystack.dav.security.oauth.OAuthClientService oauthClients;
 
   @Autowired
   org.springframework.session.SessionRepository<? extends org.springframework.session.Session>
@@ -111,7 +112,7 @@ class PortalManagementIT {
   @Test
   void concurrentIssuanceAndRecoveryGenerationRejectReplayAndStaleSets() throws Exception {
     var authentication = auth(owner, true);
-    var purpose = org.busystack.caldav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD;
+    var purpose = org.busystack.dav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD;
     var intent = issuance.prepare(authentication, purpose, "generic:security");
     assertThatThrownBy(
             () -> management.issue(authentication, "", 90, intent.id(), "generic:security"))
@@ -133,13 +134,13 @@ class PortalManagementIT {
       assertThat(java.util.stream.Stream.of(a, b).filter(result -> result.secret() != null))
           .hasSize(1);
     }
-    var recoveryPurpose = org.busystack.caldav.security.IssuanceIntents.Purpose.RECOVERY_CODES;
+    var recoveryPurpose = org.busystack.dav.security.IssuanceIntents.Purpose.RECOVERY_CODES;
     var left = issuance.prepare(authentication, recoveryPurpose, "");
     var right = issuance.prepare(authentication, recoveryPurpose, "");
     assertThat(recovery.issue(authentication, "127.0.0.1", left.id(), false).codes()).hasSize(10);
     assertThat(recovery.issue(authentication, "127.0.0.1", left.id(), false)).isNull();
     assertThatThrownBy(() -> recovery.issue(authentication, "127.0.0.1", right.id(), true))
-        .isInstanceOf(org.busystack.caldav.security.IssuanceIntents.Unavailable.class);
+        .isInstanceOf(org.busystack.dav.security.IssuanceIntents.Unavailable.class);
     assertThat(recovery.status(authentication).remaining()).isEqualTo(10);
   }
 
@@ -292,16 +293,16 @@ class PortalManagementIT {
 
   @Test
   void targetedAuditRetainsExistingCountAndAgePruning() {
-    var audit = new org.busystack.caldav.security.audit.SecurityAudit(jdbc);
+    var audit = new org.busystack.dav.security.audit.SecurityAudit(jdbc);
     jdbc.update(
         "INSERT INTO security_audit(account_id,action,outcome,target_type,target_id,occurred_at) SELECT ?, 'ACCOUNT_PROFILE_UPDATED','SUCCESS','ACCOUNT',?,now()-interval '31 days' FROM generate_series(1,10005)",
         admin,
         owner);
     audit.targeted(
         admin,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.ACCOUNT_PROFILE_UPDATED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.ACCOUNT,
+        org.busystack.dav.security.audit.SecurityAudit.Action.ACCOUNT_PROFILE_UPDATED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.ACCOUNT,
         owner,
         null);
     assertThat(jdbc.queryForObject("SELECT count(*) FROM security_audit", Long.class))
@@ -915,7 +916,7 @@ class PortalManagementIT {
         .contains("draft-client", "Retained App", "http://127.0.0.1:23898/callback")
         .doesNotContain("private-unused-fixture");
     assertThat(oauthClients.list(auth(admin, true)))
-        .extracting(org.busystack.caldav.security.oauth.OAuthClientService.Client::id)
+        .extracting(org.busystack.dav.security.oauth.OAuthClientService.Client::id)
         .doesNotContain("draft-client");
     assertThat(
             post(
@@ -933,7 +934,7 @@ class PortalManagementIT {
                 .statusCode())
         .isEqualTo(302);
     assertThat(oauthClients.list(auth(admin, true)))
-        .extracting(org.busystack.caldav.security.oauth.OAuthClientService.Client::id)
+        .extracting(org.busystack.dav.security.oauth.OAuthClientService.Client::id)
         .contains("draft-client");
   }
 
@@ -1017,11 +1018,11 @@ class PortalManagementIT {
     var page = get(browser, target);
     String sessionId = sessionId(browser);
     String proofKey =
-        org.busystack.caldav.security.session.BrowserSession.class.getName() + ".proof";
+        "org.busystack.caldav.security.session.BrowserSession.proof";
     var proof =
         sessions
             .findById(sessionId)
-            .<org.busystack.caldav.security.session.BrowserSession.Proof>getAttribute(proofKey);
+            .<org.busystack.dav.security.session.BrowserSession.Proof>getAttribute(proofKey);
     long clock = System.currentTimeMillis();
     jdbc.update(
         "UPDATE spring_session SET last_access_time=?, expiry_time=? WHERE session_id=?",
@@ -2457,11 +2458,11 @@ class PortalManagementIT {
       org.springframework.session.SessionRepository<S> repository,
       String id,
       String key,
-      org.busystack.caldav.security.session.BrowserSession.Proof proof) {
+      org.busystack.dav.security.session.BrowserSession.Proof proof) {
     S session = repository.findById(id);
     session.setAttribute(
         key,
-        new org.busystack.caldav.security.session.BrowserSession.Proof(
+        new org.busystack.dav.security.session.BrowserSession.Proof(
             proof.account(),
             proof.epoch(),
             proof.key(),
@@ -2505,12 +2506,12 @@ class PortalManagementIT {
     session.setAttribute(contextKey, context);
     if (passkeyAge != null) {
       String storageKey =
-          org.busystack.caldav.security.session.BrowserSession.class.getName() + ".proof";
-      org.busystack.caldav.security.session.BrowserSession.Proof proof =
+          "org.busystack.caldav.security.session.BrowserSession.proof";
+      org.busystack.dav.security.session.BrowserSession.Proof proof =
           session.getAttribute(storageKey);
       session.setAttribute(
           storageKey,
-          new org.busystack.caldav.security.session.BrowserSession.Proof(
+          new org.busystack.dav.security.session.BrowserSession.Proof(
               proof.account(),
               proof.epoch(),
               proof.key(),

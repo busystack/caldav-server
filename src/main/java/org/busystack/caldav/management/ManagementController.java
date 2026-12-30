@@ -1,6 +1,7 @@
 package org.busystack.caldav.management;
 
 import java.util.UUID;
+import org.busystack.dav.management.FormValidation;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -97,7 +98,7 @@ public class ManagementController {
     var result =
         management.issue(
             auth, label, days, intent, PortalController.issuanceContext(client, from, selected));
-    org.busystack.caldav.security.IssuancePages.protect(response);
+    org.busystack.dav.security.IssuancePages.protect(response);
     if (result.secret() == null) {
       model.addAttribute("issuedId", result.credentialId());
       model.addAttribute(

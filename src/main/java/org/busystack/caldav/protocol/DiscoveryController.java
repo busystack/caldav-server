@@ -1,6 +1,6 @@
 package org.busystack.caldav.protocol;
 
-import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.config.DeploymentProperties;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RequestMapping;

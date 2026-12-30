@@ -3,8 +3,8 @@ package org.busystack.caldav.protocol;
 import static org.assertj.core.api.Assertions.*;
 
 import java.net.URI;
-import org.busystack.caldav.config.DeploymentProperties;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.config.DeploymentProperties;
 import org.busystack.dav.http.HttpDateValues;
 import org.busystack.dav.protocol.DavException;
 import org.busystack.dav.protocol.DavIf;

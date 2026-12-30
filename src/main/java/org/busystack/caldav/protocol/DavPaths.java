@@ -2,7 +2,7 @@ package org.busystack.caldav.protocol;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.config.DeploymentProperties;
 import org.busystack.dav.http.DavUris;
 import org.busystack.dav.protocol.DavException;
 

@@ -12,7 +12,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import org.busystack.caldav.account.AccountService;
+import org.busystack.dav.account.AccountService;
 import org.busystack.dav.http.HttpDateValues;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1061,7 +1061,7 @@ class DavHttpIT {
             List.of(
                 new org.springframework.security.core.authority.SimpleGrantedAuthority(
                     "ROLE_ADMIN"),
-                org.busystack.caldav.security.session.SessionSecurity.authority(
+                org.busystack.dav.security.session.SessionSecurity.authority(
                     account.securityEpoch()),
                 org.springframework.security.core.authority.FactorGrantedAuthority.fromAuthority(
                     org.springframework.security.core.authority.FactorGrantedAuthority

@@ -9,8 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
-import org.busystack.caldav.account.AccountService;
 import org.busystack.caldav.testing.TestTls;
+import org.busystack.dav.account.AccountService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -132,7 +132,7 @@ class IndependentClientIT {
                       java.util.List.of(
                           new org.springframework.security.core.authority.SimpleGrantedAuthority(
                               "ROLE_USER"),
-                          org.busystack.caldav.security.session.SessionSecurity.authority(
+                          org.busystack.dav.security.session.SessionSecurity.authority(
                               account.securityEpoch()),
                           org.springframework.security.core.authority.FactorGrantedAuthority
                               .fromAuthority(
