@@ -4,7 +4,7 @@ The versions below describe the maintained build and runtime inputs. Maven's app
 
 | Component | Selected version | Source and license |
 | --- | --- | --- |
-| BusyStack DAV common | 0.1.0 | [Source](https://github.com/busystack/dav-server-common/tree/8e477a00b7f97ee2c2d1a61fb02f76a96cc9d15b), [stage verification](../scripts/stage-common.sh), Apache-2.0 |
+| BusyStack DAV common | 0.1.0 | [Source](https://github.com/busystack/dav-server-common/tree/8e477a00b7f97ee2c2d1a61fb02f76a96cc9d15b), [stage verification](https://github.com/busystack/caldav-server/blob/release/v0.2.1/scripts/stage-common.sh), Apache-2.0 |
 | Eclipse Temurin OpenJDK | 25.0.5.1+2, Java 25 LTS | [Adoptium release](https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2), [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html): GPL-2.0 with Classpath Exception |
 | Maven | 3.9.12 | [Maven release history](https://maven.apache.org/docs/history.html): Apache-2.0 |
 | Maven Wrapper | 3.3.4 | [Wrapper](https://maven.apache.org/wrapper/): Apache-2.0; distribution and SHA-256 pinned in `.mvn/wrapper/maven-wrapper.properties` |
@@ -72,7 +72,7 @@ The JAR SHA-256 is `62aa575249e4f1e59079b96ef3aaad945491e40698c69e7dbbfa4025b7bf
 CI uses separate directories for the downloaded repository and an empty
 consumer cache. A build against a sibling checkout or a previously installed
 artifact cannot qualify a release. Follow the
-[release procedure](development/releasing.md#prepublication-builds-for-common-010)
+[release procedure](https://github.com/busystack/caldav-server/blob/release/v0.2.1/docs/development/releasing.md#prepublication-builds-for-common-010)
 for published-package resolution and qualification of the integrated commit.
 
 ## Project license and distribution
