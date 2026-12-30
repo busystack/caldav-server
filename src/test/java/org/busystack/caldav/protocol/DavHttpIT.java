@@ -3742,20 +3742,38 @@ class DavHttpIT {
     String calendar = create("calendar-media", "VEVENT");
     String resource = calendar + "item.ics";
     String body = event("calendar-media", "Original");
-    assertThat(send("PUT", resource, body, "Content-Type",
-        "text/calendar;version=\"2.0\";charset=UTF-8").statusCode()).isEqualTo(201);
-    for (String type : List.of("application/json", "text/calendar;version=1.0",
-        "text/calendar;charset=ISO-8859-1")) {
+    assertThat(
+            send(
+                    "PUT",
+                    resource,
+                    body,
+                    "Content-Type",
+                    "text/calendar;version=\"2.0\";charset=UTF-8")
+                .statusCode())
+        .isEqualTo(201);
+    for (String type :
+        List.of(
+            "application/json", "text/calendar;version=1.0", "text/calendar;charset=ISO-8859-1")) {
       var rejected = send("PUT", resource, body, "Content-Type", type);
       assertThat(rejected.statusCode()).isEqualTo(403);
       assertThat(DavXml.child(xml(rejected), DavXml.CAL, "supported-calendar-data")).isNotNull();
     }
     String missing = home + "no-parent/";
     var put = send("PUT", missing + "item.ics", body);
-    var copy = send("COPY", resource, "",
-        "Destination", "https://calendar.example/team/dav" + missing + "item.ics");
-    var move = send("MOVE", resource, "",
-        "Destination", "https://calendar.example/team/dav" + missing + "item.ics");
+    var copy =
+        send(
+            "COPY",
+            resource,
+            "",
+            "Destination",
+            "https://calendar.example/team/dav" + missing + "item.ics");
+    var move =
+        send(
+            "MOVE",
+            resource,
+            "",
+            "Destination",
+            "https://calendar.example/team/dav" + missing + "item.ics");
     var create = send("MKCALENDAR", missing + "child/", "");
     for (var rejected : List.of(put, copy, move, create)) {
       assertThat(rejected.statusCode()).isEqualTo(409);
