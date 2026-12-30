@@ -444,8 +444,7 @@ class DavHttpIT {
         .contains("Alice &amp; Calendar", "https://calendar.example/team/dav" + home);
     String path = create("tasks", "VTODO");
     var props =
-        send(
-            "PROPFIND", path, propRequest("<C:supported-calendar-component-set/>"), "Depth", "0");
+        send("PROPFIND", path, propRequest("<C:supported-calendar-component-set/>"), "Depth", "0");
     assertThat(props.statusCode()).isEqualTo(207);
     assertThat(props.body())
         .contains("VTODO")
