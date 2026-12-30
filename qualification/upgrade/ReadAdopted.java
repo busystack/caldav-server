@@ -129,6 +129,47 @@ public class ReadAdopted {
     if(!ok)throw new AssertionError(description);
   }
 
+  private HttpResponse<String> dav(String method,String path,String body,String... headers) throws Exception {
+    String pair="oauth-user:"+result.getProperty("secret");
+    var request=HttpRequest.newBuilder(URI.create(base()+"/dav/calendars/"+result.getProperty("owner")+"/"+path))
+        .timeout(Duration.ofSeconds(15))
+        .header("Authorization","Basic "+Base64.getEncoder().encodeToString(pair.getBytes(StandardCharsets.UTF_8)))
+        .method(method,HttpRequest.BodyPublishers.ofString(body,StandardCharsets.UTF_8));
+    if(headers.length!=0)request.headers(headers);
+    return http.send(request.build(),HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+  }
+
+  private String watermark(String collection) throws Exception {
+    var response=dav("PROPFIND",collection,
+        "<propfind xmlns='DAV:'><prop><sync-token/></prop></propfind>","Depth","0");
+    check(response.statusCode()==207,"missing task collection");
+    var xml=org.busystack.dav.protocol.DavXml.parse(response.body().getBytes(StandardCharsets.UTF_8));
+    var token=xml.getElementsByTagNameNS("DAV:","sync-token").item(0).getTextContent();
+    check(!token.isBlank(),"missing task synchronization state");
+    return token;
+  }
+
+  private void verifyLegacyTask() throws Exception {
+    String task=result.getProperty("task"), etag=result.getProperty("task.etag");
+    String original=watermark("before/"), destination=watermark("after/");
+    var current=dav("GET","before/task.ics","","If-Match",etag);
+    check(current.statusCode()==200 && current.body().equals(task),"legacy task or validator changed");
+    String target="https://calendar.example/dav/calendars/"+result.getProperty("owner")+"/after/copy.ics";
+    for (var attempt:List.of(
+        dav("COPY","before/task.ics","","Destination",target),
+        dav("PUT","before/task.ics",task,"Content-Type","text/calendar","If-Match",etag))) {
+      check(attempt.statusCode()==403,"legacy task resubmission status "+attempt.statusCode());
+      var error=org.busystack.dav.protocol.DavXml.parse(attempt.body().getBytes(StandardCharsets.UTF_8));
+      check(error.getElementsByTagNameNS("urn:ietf:params:xml:ns:caldav","supported-task-mode")
+          .getLength()==1,"missing task mode precondition");
+    }
+    check(dav("GET","before/task.ics","","If-Match",etag).body().equals(task),"rejected task changed");
+    check(dav("GET","after/copy.ics","").statusCode()==404,"failed copy published a member");
+    check(original.equals(watermark("before/")) && destination.equals(watermark("after/")),
+        "failed task submission advanced synchronization");
+    System.out.println("V19 original task, validator, named PUT and COPY errors and both watermarks verified.");
+  }
+
   void run(Path file) throws Exception {
     try(var stream=Files.newInputStream(file)){result.load(stream);}
     var owner=accounts.find("oauth-user");
@@ -138,6 +179,7 @@ public class ReadAdopted {
     check(context.getBean(org.busystack.dav.security.oauth.OAuthDavIntrospector.class)
         .introspect(result.getProperty("access")).getName().equals(owner.id().toString()),"access grant lost");
     check(refresh(result.getProperty("refresh")).statusCode()==200,"refresh grant lost");
+    verifyLegacyTask();
     var browser=context.getBean(BrowserSession.class);
     String proofKey="org.busystack.caldav.security.session.BrowserSession.proof";
     for(var name:List.of("oauth-user","allowed","expired")){

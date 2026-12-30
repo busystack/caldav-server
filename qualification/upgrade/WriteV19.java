@@ -124,12 +124,41 @@ public class WriteV19 {
   RegisteredClientRepository registrations;
   OAuth2AuthorizationService authorizations;
 
+  private HttpResponse<String> dav(String method,String path,String body,String... headers) throws Exception {
+    String pair="oauth-user:"+result.getProperty("secret");
+    var request=HttpRequest.newBuilder(URI.create(base()+"/dav/calendars/"+result.getProperty("owner")+"/"+path))
+        .timeout(Duration.ofSeconds(15))
+        .header("Authorization","Basic "+Base64.getEncoder().encodeToString(pair.getBytes(StandardCharsets.UTF_8)))
+        .method(method,HttpRequest.BodyPublishers.ofString(body,StandardCharsets.UTF_8));
+    if(headers.length!=0)request.headers(headers);
+    return http.send(request.build(),HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+  }
+
+  private void legacyTask() throws Exception {
+    String collection="<C:mkcalendar xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'>"
+        +"<D:set><D:prop><D:displayname>Task upgrade</D:displayname>"
+        +"<C:supported-calendar-component-set><C:comp name='VTODO'/></C:supported-calendar-component-set>"
+        +"</D:prop></D:set></C:mkcalendar>";
+    for (String path:List.of("before/","after/")) {
+      var created=dav("MKCALENDAR",path,collection.replace("Task upgrade","Task upgrade "+path.substring(0,path.length()-1)),"Content-Type","application/xml");
+      if(created.statusCode()!=201)throw new AssertionError("V19 MKCALENDAR status "+created.statusCode());
+    }
+    String task="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Upgrade//EN\r\n"
+        +"BEGIN:VTODO\r\nUID:legacy-mode\r\nDTSTAMP:20261108T000000Z\r\n"
+        +"TASK-MODE:SERVER\r\nSUMMARY:Préparation\r\nX-KEEP:original\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    var stored=dav("PUT","before/task.ics",task,"Content-Type","text/calendar","If-None-Match","*");
+    if(stored.statusCode()!=201)throw new AssertionError("V19 PUT status "+stored.statusCode());
+    result.setProperty("task",task);
+    result.setProperty("task.etag",stored.headers().firstValue("ETag").orElseThrow());
+  }
+
   void run(Path file) throws Exception {
     account=accounts.provision("oauth-user","OAuth user","correct horse battery staple",true);
     var local=accounts.find(account);
     result.setProperty("owner",account.toString());
     result.setProperty("epoch",local.securityEpoch().toString());
     result.setProperty("secret",accounts.issueDavCredential(account,"upgrade",Instant.now().plusSeconds(900)).secret());
+    legacyTask();
     registrations=context.getBean(RegisteredClientRepository.class);
     authorizations=context.getBean(OAuth2AuthorizationService.class);
     var identities=context.getBean(ExternalIdentityService.class);

@@ -118,3 +118,12 @@ mode yields 403 with `CALDAV:supported-task-mode`. Retrieval continues to use
 the original bytes and query parsing does not enforce the submission policy.
 `DavHttpIT.taskModeDiscoveryProtectionAndAtomicRejection` exercises discovery,
 protection, conditional replacement and unchanged sync and entity validators.
+
+The V19 upgrade fixture additionally creates two task collections and writes
+a SERVER-mode task through the pre-extraction HTTP endpoint. The upgraded
+application must read the original UTF-8 bytes with the old ETag, reject
+PUT and COPY with the named condition, leave both synchronization tokens
+unchanged and keep the copy destination absent. Run
+`scripts/verify-identity-upgrade.sh` in the dependency audit environment.
+The fixture uses loopback HTTP between isolated local processes. The
+separate packaged browser, protocol and recovery suites exercise HTTPS.
