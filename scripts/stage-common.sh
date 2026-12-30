@@ -5,13 +5,13 @@ set -euo pipefail
 stage=$(mktemp -d "$RUNNER_TEMP/busystack-stage.XXXXXXXX")
 cache=$(mktemp -d "$RUNNER_TEMP/busystack-consumer.XXXXXXXX")
 cd "$stage"
-gh api repos/busystack/dav-server-common/actions/artifacts/18232673610/zip > candidate.zip
-echo '88d1446c9cbe71382f00030494d6d693931c8485e639221bd766dfbebb7e4edf  candidate.zip' | sha256sum --check
+gh api repos/busystack/dav-server-common/actions/artifacts/18232858562/zip > candidate.zip
+echo 'e9d4f567e07be9441a31b6559167eb3ce8c4a3585bbcaebf2ccc8ebef2194cf2  candidate.zip' | sha256sum --check
 unzip -q candidate.zip
-test "$(cat SOURCE)" = 'df6f0c70fc73c2b13b113b9161a5f159348b99a8'
+test "$(cat SOURCE)" = '5d281db3b7bd5074cb1f6e68859c57c76b085a23'
 sha256sum --check SHA256SUMS
 sha256sum --check <<'EXPECTED'
-2ebcb9e4b5144502ac84d14b0696e70d285de2aac0eed8d72a550418e3f4c36b  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+ec41010ea73a88a4b5ec4b1ac82f4556a8b8b718dde165ae60cf1cadbb188e47  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
 254467c728a71ab1988d430c8ff35396a92fdcb1ae9e4306042b36e15e82f2b9  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
 EXPECTED
 {

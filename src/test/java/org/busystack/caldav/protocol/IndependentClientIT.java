@@ -56,8 +56,7 @@ class IndependentClientIT {
   @Test
   void independentPythonCalendarAndTaskClientUsesActualHttpsPostgresqlServer() throws Exception {
     assertThat(System.getenv("BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"))
-        .as(
-            "Independent clients use the explicit test profile without an environment override")
+        .as("Independent clients use the explicit test profile without an environment override")
         .isNull();
     assertThat(System.getProperty("busystack.dav.allow-sync-depth-one")).isNull();
     var id =
