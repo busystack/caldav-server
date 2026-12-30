@@ -206,7 +206,7 @@ final class DavProperties {
     for (String local : COMMON) names.add(d(local));
     if (owner(actor, node).equals(actor)) names.add(d("acl"));
     if (taskModes(node)) names.add(c("supported-task-mode-set"));
-    if (DavPrivileges.calendarReports(node.kind())) names.add(c("supported-collation-set"));
+    if (node.kind() != DavNode.Kind.PRINCIPAL) names.add(c("supported-collation-set"));
     if (node.kind() == DavNode.Kind.RESOURCE) {
       names.add(d("getetag"));
       if (node.metadata().modifiedAt() != null) names.add(d("getlastmodified"));
@@ -321,8 +321,7 @@ final class DavProperties {
       return href(parent, property, paths.href(List.of("principals"), true));
     if (property.equals(d("owner"))) return href(parent, property, principal(owner(actor, node)));
     if (property.equals(d("group"))) return add(parent, property);
-    if (property.equals(c("supported-collation-set"))
-        && DavPrivileges.calendarReports(node.kind())) {
+    if (property.equals(c("supported-collation-set")) && node.kind() != DavNode.Kind.PRINCIPAL) {
       Element value = add(parent, property);
       text(value, c("supported-collation"), "i;ascii-casemap");
       text(value, c("supported-collation"), "i;octet");
@@ -341,7 +340,7 @@ final class DavProperties {
           || (node.kind() == DavNode.Kind.PRINCIPAL
               && store.principal(actor, node.principal()).group()))
         reports.add(d("principal-match"));
-      if (DavPrivileges.calendarReports(node.kind()))
+      if (node.kind() != DavNode.Kind.PRINCIPAL)
         reports.addAll(List.of(c("calendar-query"), c("calendar-multiget")));
       if (node.collection()) reports.add(c("free-busy-query"));
       if (node.kind() == DavNode.Kind.CALENDAR) reports.add(d("sync-collection"));

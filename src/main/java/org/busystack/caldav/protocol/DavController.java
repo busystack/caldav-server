@@ -748,8 +748,12 @@ final class DavController {
       if (freeBusyRequest && failure.status() == 403) return error(404, null);
       throw failure;
     }
-    if (is(root, CAL, "calendar-query")) return query(actor, node, request, root);
-    if (is(root, CAL, "calendar-multiget")) return multiget(actor, node, root);
+    if (is(root, CAL, "calendar-query") || is(root, CAL, "calendar-multiget")) {
+      if (node.kind() == DavNode.Kind.PRINCIPAL)
+        throw new DavException(403, d("supported-report"));
+      if (is(root, CAL, "calendar-query")) return query(actor, node, request, root);
+      return multiget(actor, node, root);
+    }
     if (is(root, CAL, "free-busy-query")) return freeBusy(actor, node, request, root);
     if (is(root, DAV, "sync-collection")) return sync(actor, node, request, root);
     return principalReport(actor, node, request, root);
@@ -979,6 +983,7 @@ final class DavController {
     calendar.add(busy);
     return ResponseEntity.ok()
         .header("Content-Type", "text/calendar; charset=utf-8")
+        .header("Cache-Control", "private, no-store")
         .body(calendar.toString().getBytes(StandardCharsets.UTF_8));
   }
 

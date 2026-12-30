@@ -3468,7 +3468,15 @@ class DavHttpIT {
     String calendar = create("property-inventory", "VEVENT");
     send("PUT", calendar + "one.ics", event("property-inventory", "One"));
     assertThat(send("MKCOL", home + "property-folder/", "").statusCode()).isEqualTo(201);
-    for (String path : List.of(home, home + "property-folder/", calendar, calendar + "one.ics")) {
+    for (String path :
+        List.of(
+            "/",
+            "/principals/",
+            "/calendars/",
+            home,
+            home + "property-folder/",
+            calendar,
+            calendar + "one.ics")) {
       var response =
           send(
               "PROPFIND",
@@ -3480,6 +3488,11 @@ class DavHttpIT {
       assertThat(propertyStatus(response, DavXml.CAL, "supported-collation-set")).isEqualTo(200);
       assertThat(response.body()).contains("calendar-query", "i;ascii-casemap", "i;octet");
     }
+    String report = query("<C:comp-filter name='VEVENT'/>");
+    assertThat(send("REPORT", "/", report, "Depth", "0").statusCode()).isEqualTo(207);
+    var principal = send("REPORT", "/principals/" + alice + "/", report, "Depth", "0");
+    assertThat(principal.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(principal), DavXml.DAV, "supported-report")).isNotNull();
     var names =
         send(
             "PROPFIND",

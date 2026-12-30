@@ -19,7 +19,7 @@ final class DavPrivileges {
 
   private DavPrivileges() {}
 
-  static boolean calendarReports(DavNode.Kind kind) {
+  private static boolean writableCalendarNamespace(DavNode.Kind kind) {
     return Set.of(
             DavNode.Kind.CALENDAR, DavNode.Kind.RESOURCE, DavNode.Kind.HOME, DavNode.Kind.FOLDER)
         .contains(kind);
@@ -33,11 +33,11 @@ final class DavPrivileges {
     List<Privilege> privileges = new ArrayList<>();
     List<Privilege> reads = new ArrayList<>();
     reads.add(leaf(d("read-current-user-privilege-set"), "Read current privileges", true));
-    if (calendarReports(kind))
+    if (kind != DavNode.Kind.PRINCIPAL)
       reads.add(leaf(c("read-free-busy"), "Read free/busy information", false));
     privileges.add(
         new Privilege(d("read"), "Read calendar data and permitted properties", false, reads));
-    if (calendarReports(kind)) {
+    if (writableCalendarNamespace(kind)) {
       List<Privilege> writes = new ArrayList<>();
       if (kind == DavNode.Kind.RESOURCE)
         writes.add(leaf(d("write-content"), "Modify calendar resource data", true));
@@ -73,8 +73,8 @@ final class DavPrivileges {
   static List<QName> effective(DavNode.Kind kind, String permission) {
     boolean owner = permission.equals("OWNER"), writable = !permission.equals("READ");
     List<QName> result = new ArrayList<>(List.of(d("read")));
-    if (calendarReports(kind)) result.add(c("read-free-busy"));
-    if (writable && calendarReports(kind)) result.add(d("write"));
+    if (kind != DavNode.Kind.PRINCIPAL) result.add(c("read-free-busy"));
+    if (writable && writableCalendarNamespace(kind)) result.add(d("write"));
     if (owner) {
       result.add(d("read-acl"));
       if (kind == DavNode.Kind.CALENDAR) result.add(d("write-acl"));
