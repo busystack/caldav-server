@@ -749,8 +749,7 @@ final class DavController {
       throw failure;
     }
     if (is(root, CAL, "calendar-query") || is(root, CAL, "calendar-multiget")) {
-      if (node.kind() == DavNode.Kind.PRINCIPAL)
-        throw new DavException(403, d("supported-report"));
+      if (node.kind() == DavNode.Kind.PRINCIPAL) throw new DavException(403, d("supported-report"));
       if (is(root, CAL, "calendar-query")) return query(actor, node, request, root);
       return multiget(actor, node, root);
     }
