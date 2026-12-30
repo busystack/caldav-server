@@ -67,13 +67,14 @@ jobs:
         run: |
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          e5cc053e87538f12f74ea85e823de3add64ec9540e0fe06be4d95383c02a65d2  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          75dac064ad37606e1d66a3390bf99437f96e167c4d6bbdd06af0bea7e660f8bf  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
         id: identity
         run: echo "jar=$(python3 scripts/release_version.py --source-sha "$GITHUB_SHA" --format jar)" >> "$GITHUB_OUTPUT"
       - name: Build deployable container
+        id: image
         run: |
           jar=$(python3 scripts/release_version.py --source-sha "$GITHUB_SHA" --format jar)
           python3 scripts/build-image.py --image busystack-caldav:ci --jar "target/$jar"
@@ -83,8 +84,6 @@ jobs:
         run: |
           python3 -m unittest discover -s qualification/distribution -p 'test_*.py'
           python3 scripts/verify-distribution.py --image busystack-caldav:ci
-      - name: Scan final container OS packages with a pinned scanner and current database
-        run: python3 scripts/check-container-advisories.py --image busystack-caldav:ci
       - name: Verify packaged startup, restart, and database recovery
         run: python3 scripts/verify-operations.py --image busystack-caldav:ci | tee target/operations-qualification.txt
       - name: Verify qualification refresh and private snapshot bookkeeping
@@ -105,6 +104,9 @@ jobs:
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --proxy --groups --restore --clients | tee target/https-restore-qualification.txt
       - name: Verify HTTPS federated recovery against the same real upstream provider
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --oidc --groups --restore | tee target/oidc-restore-qualification.txt
+      - name: Scan final container OS packages with a pinned scanner and current database
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: python3 scripts/check-container-advisories.py --image busystack-caldav:ci
       - name: Retain exact tested publication candidate only after successful qualification
         run: python3 scripts/release-candidate.py --output target/release-candidate --image busystack-caldav:ci
       - name: Upload successful candidate separately from failure evidence

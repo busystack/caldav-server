@@ -85,6 +85,10 @@ def main():
     except (OSError,ValueError,KeyError,subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
         report['status']='error';report['error']=str(error)
     output.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
+    for package, current, update in sorted(set(
+            (item['PkgName'], item['InstalledVersion'], item.get('FixedVersion') or 'not available')
+            for item in report.get('findings', []) if item['Severity'] in ('HIGH', 'CRITICAL', 'UNKNOWN'))):
+        print(f'Runtime maintenance required for {package} {current}, fixed version {update}')
     print(json.dumps({k:v for k,v in report.items() if k!='findings'},sort_keys=True))
     return 2 if report['status']=='error' else 1 if report['status']=='advisories-returned' else 0
 

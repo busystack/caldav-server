@@ -20,8 +20,7 @@ public class PortalPageAdvice implements org.busystack.dav.management.AccountLay
   }
 
   @org.springframework.beans.factory.annotation.Autowired
-  void configureBrowserSessions(
-      org.busystack.dav.security.session.BrowserSession browserSessions) {
+  void configureBrowserSessions(org.busystack.dav.security.session.BrowserSession browserSessions) {
     this.browserSessions = browserSessions;
   }
 

@@ -1,6 +1,5 @@
 package org.busystack.caldav.management;
 
-import org.busystack.dav.management.FormValidation;
 import static org.assertj.core.api.Assertions.*;
 
 import java.net.URI;
@@ -14,6 +13,7 @@ import org.busystack.caldav.sharing.GroupService;
 import org.busystack.caldav.storage.*;
 import org.busystack.caldav.testing.*;
 import org.busystack.dav.account.AccountService;
+import org.busystack.dav.management.FormValidation;
 import org.busystack.dav.security.session.SessionSecurity;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1017,8 +1017,7 @@ class PortalManagementIT {
     String target = "/connections?client=thunderbird&resource=" + collection;
     var page = get(browser, target);
     String sessionId = sessionId(browser);
-    String proofKey =
-        "org.busystack.caldav.security.session.BrowserSession.proof";
+    String proofKey = "org.busystack.caldav.security.session.BrowserSession.proof";
     var proof =
         sessions
             .findById(sessionId)
@@ -2505,8 +2504,7 @@ class PortalManagementIT {
         UsernamePasswordAuthenticationToken.authenticated(auth.getName(), null, authorities));
     session.setAttribute(contextKey, context);
     if (passkeyAge != null) {
-      String storageKey =
-          "org.busystack.caldav.security.session.BrowserSession.proof";
+      String storageKey = "org.busystack.caldav.security.session.BrowserSession.proof";
       org.busystack.dav.security.session.BrowserSession.Proof proof =
           session.getAttribute(storageKey);
       session.setAttribute(
