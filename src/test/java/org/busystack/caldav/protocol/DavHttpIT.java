@@ -3866,6 +3866,17 @@ class DavHttpIT {
     assertThat(badNesting.statusCode()).isEqualTo(403);
     assertThat(xml(badNesting).getElementsByTagNameNS(DavXml.CAL, "valid-filter").getLength())
         .isEqualTo(1);
+    var badOrder =
+        send(
+            "REPORT",
+            calendar,
+            query(
+                "<C:comp-filter name='VEVENT'><C:prop-filter name='SUMMARY'/>"
+                    + "<C:time-range start='20261027T000000Z'/></C:comp-filter>"),
+            "Depth",
+            "1");
+    assertThat(badOrder.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(badOrder), DavXml.CAL, "valid-filter")).isNotNull();
     var badProperty =
         send(
             "REPORT",

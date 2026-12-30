@@ -107,9 +107,11 @@ constitute capacity or high-availability guarantees.
 
 ## CalDAV protocol review
 
-The tests below exercise the stricter configuration unless the test class names
-a compatibility option explicitly. Use the release-branch CI run for the exact
-source and staged dependency IDs.
+The added protocol tests run in DavHttpIT, which explicitly enables the
+two legacy compatibility settings for other fixtures in that class. These
+tests do not depend on either setting. See ObservanceUntilStrictIT and the
+packaged strict profile for the defaults. Use the release-branch CI run for
+the exact source and staged dependency IDs.
 
 | Reference | Implementation and result | Executable check |
 | --- | --- | --- |
@@ -118,7 +120,7 @@ source and staged dependency IDs.
 | [RFC 4791 §§7.4 and 9.7.2](https://www.rfc-editor.org/rfc/rfc4791.html#section-9.7.2), [RFC 9074 §6.1](https://www.rfc-editor.org/rfc/rfc9074.html#section-6.1) | A date-range filter matches UTC acknowledgment and absolute alarm trigger values. An invalid acknowledgment is rejected before replacing authoritative bytes. | DavHttpIT.acknowledgementAndAbsoluteTriggerDateFiltersUseWireCalendarValues |
 | [RFC 4791 §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1) | A conflicting PUT, COPY or MOVE names the existing calendar object in CALDAV:no-uid-conflict. The URL uses the authorized destination collection path and canonical encoding. Rejection preserves the source, destination and synchronization token. | DavHttpIT.uidConflictsIdentifyTheConflictingHrefAndKeepBothCollectionsIntact |
 | [RFC 4918 §§9.8.3 and 9.9.2](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.8.3) | A recursive COPY or MOVE that encounters invalid stored iCalendar returns 207 with the affected member href and its CalDAV condition. The preflight leaves both namespaces intact. | DavHttpIT.legacyInvalidResourcesRemainRetrievableButCannotBypassValidationThroughCollectionCopy |
-| [RFC 4791 §§5.3.1, 7.8 and 7.9](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.1) and [RFC 4918 §9.6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.6.1) | MKCALENDAR sends Cache-Control no-cache. Collection DELETE accepts infinity or the omitted default. A query rejects invalid nested components and unsupported calendar-data selectors before enumerating members. A multiget validates the representation even when every member is missing. | DavHttpIT.mkcalendarAndCollectionDeleteRespectCacheAndDepthRules and DavHttpIT.reportPreconditionsApplyEvenToEmptyCollections |
+| [RFC 4791 §§5.3.1, 7.8 and 7.9](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.1) and [RFC 4918 §9.6.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.6.1) | MKCALENDAR sends Cache-Control no-cache. Collection DELETE accepts infinity or the omitted default. A query rejects invalid nesting, out-of-order filter commands and unsupported calendar-data selectors before enumerating members. A multiget validates the representation even when every member is missing. | DavHttpIT.mkcalendarAndCollectionDeleteRespectCacheAndDepthRules and DavHttpIT.reportPreconditionsApplyEvenToEmptyCollections |
 
 ## Task mode negotiation
 

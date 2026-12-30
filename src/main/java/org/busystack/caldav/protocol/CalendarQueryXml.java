@@ -36,15 +36,13 @@ final class CalendarQueryXml {
   private static CalendarFilter.ComponentFilter component(Element node) {
     List<CalendarFilter.PropertyFilter> properties = new ArrayList<>();
     List<CalendarFilter.ComponentFilter> components = new ArrayList<>();
-    for (Element child :
-        children(node, CAL, "prop-filter", "comp-filter", "is-not-defined", "time-range")) {
+    var commands = ordered(node, "is-not-defined", "time-range", "prop-filter", "comp-filter");
+    for (Element child : commands) {
       if (is(child, CAL, "prop-filter")) properties.add(property(child));
       else if (is(child, CAL, "comp-filter")) components.add(component(child));
     }
     boolean absent = child(node, CAL, "is-not-defined") != null;
-    if (absent
-        && children(node, CAL, "prop-filter", "comp-filter", "is-not-defined", "time-range").size()
-            != 1) throw new DavException(403, c("valid-filter"));
+    if (absent && commands.size() != 1) throw new DavException(403, c("valid-filter"));
     Element range = child(node, CAL, "time-range");
     return new CalendarFilter.ComponentFilter(
         nameAttribute(node), absent, range == null ? null : range(range), properties, components);
@@ -52,17 +50,14 @@ final class CalendarQueryXml {
 
   private static CalendarFilter.PropertyFilter property(Element node) {
     List<CalendarFilter.ParameterFilter> parameters = new ArrayList<>();
-    for (Element child :
-        children(node, CAL, "param-filter", "is-not-defined", "time-range", "text-match")) {
+    var commands = ordered(node, "is-not-defined", "time-range", "text-match", "param-filter");
+    for (Element child : commands) {
       if (is(child, CAL, "param-filter")) parameters.add(parameter(child));
     }
     boolean absent = child(node, CAL, "is-not-defined") != null;
     Element range = child(node, CAL, "time-range"), text = child(node, CAL, "text-match");
-    if (absent
-            && children(node, CAL, "param-filter", "is-not-defined", "time-range", "text-match")
-                    .size()
-                != 1
-        || range != null && text != null) throw new DavException(403, c("valid-filter"));
+    if (absent && commands.size() != 1 || range != null && text != null)
+      throw new DavException(403, c("valid-filter"));
     return new CalendarFilter.PropertyFilter(
         nameAttribute(node),
         absent,
@@ -78,6 +73,18 @@ final class CalendarQueryXml {
       throw new DavException(403, c("valid-filter"));
     return new CalendarFilter.ParameterFilter(
         nameAttribute(node), absent, text == null ? null : text(text));
+  }
+
+  private static List<Element> ordered(Element parent, String... names) {
+    var order = List.of(names);
+    var commands = children(parent, CAL, names);
+    int previous = -1;
+    for (var command : commands) {
+      int position = order.indexOf(name(command).getLocalPart());
+      if (position < previous) throw new DavException(403, c("valid-filter"));
+      previous = position;
+    }
+    return commands;
   }
 
   private static CalendarFilter.TextMatch text(Element node) {
@@ -107,7 +114,7 @@ final class CalendarQueryXml {
 
   static CalendarDataProjection.Selection selection(Element node) {
     if (node.hasAttribute("content-type")
-            && !node.getAttribute("content-type").equals("text/calendar")
+            && !node.getAttribute("content-type").equalsIgnoreCase("text/calendar")
         || node.hasAttribute("version") && !node.getAttribute("version").equals("2.0"))
       throw new DavException(403, c("supported-calendar-data"));
     Element component = child(node, CAL, "comp"),

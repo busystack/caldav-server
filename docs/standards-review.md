@@ -79,3 +79,38 @@ VEVENT. No applicable verified erratum adds one. Independent implementation
 behavior is comparative evidence, not a normative rule. The previous duplicate
 DTEND rejection hypothesis must remain visible as a non-normative hypothesis,
 while the actual per-value mandatory constraints are independently tested.
+
+
+## Release-branch review of CalDAV access
+
+The October inventory and the [historical disposition matrix](https://github.com/busystack/caldav-server/blob/f3ba60d360117c44b3dfeb6dc9848778a98ef06a/qualification/evidence/standards-corrections/matrix-dispositions.csv)
+describe the original audit. D47 treated read-free-busy as abstract. That
+disposition conflicts with the requirement to grant it separately from
+DAV:read. The current calendar ACL model now supports independent direct
+and group free/busy grants. RFC 3744 allows the other coupled privileges to
+remain abstract. See the release-branch [protocol tests](conformance.md#caldav-protocol-review).
+[RFC 4791 §6.1.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-6.1.1)
+and [RFC 3744 §§3 and 5.3](https://www.rfc-editor.org/rfc/rfc3744.html#section-3).
+
+The RFC Editor's current verified renderings still list 17 corrections for
+RFC 4791, three for RFC 4918 and one for RFC 3744. The RFC 6578 errata
+listing returned no records. The RFC 10051 errata listing was unavailable
+during the review. The published RFC provides the task-mode and storage
+requirements used here.
+[RFC 4791 errata](https://errata.rfc-editor.org/search/?rfc_number=4791),
+[RFC 4918 verified corrections](https://www.rfc-editor.org/rfc/inline-errata/rfc4918.html),
+[RFC 3744 verified correction](https://www.rfc-editor.org/errata/eid235),
+[RFC 6578 errata](https://errata.rfc-editor.org/search/?rfc_number=6578)
+and [RFC 10051](https://www.rfc-editor.org/rfc/rfc10051.html).
+
+The review covers calendar access for events, tasks and journals and the
+WebDAV properties, ACLs, reports and synchronization used by that profile.
+The RFC 4791 update chain includes optional capabilities with their own
+advertisements. Scheduling, extended MKCOL, timezones by reference and
+calendar availability remain outside the released profile. The matrix
+identifies exact implementation sites and tests for the new corrections.
+Remaining clause-level work includes recursive namespace failures other
+than member data rejection, full ACL privilege and principal coverage,
+and iCalendar extension data beyond the exercised fixtures.
+[RFC 4791 updates](https://www.rfc-editor.org/info/rfc4791/)
+and [RFC 5545 updates](https://www.rfc-editor.org/info/rfc5545/).
