@@ -62,7 +62,7 @@ public class PortalService {
     }
 
     public boolean writable() {
-      return owner() || "WRITE".equals(permission);
+      return owned() || "WRITE".equals(permission);
     }
   }
 
