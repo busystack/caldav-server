@@ -62,7 +62,8 @@ public class ManagementService {
       IssuanceIntents intents,
       org.busystack.dav.security.audit.SecurityAudit audit,
       org.busystack.dav.security.DigestCredentials digests,
-      org.springframework.beans.factory.ObjectProvider<org.busystack.dav.security.DavDigest> valve) {
+      org.springframework.beans.factory.ObjectProvider<org.busystack.dav.security.DavDigest>
+          valve) {
     this.digests = digests;
     this.digestEnabled = valve.getIfAvailable() != null;
     this.accounts = accounts;
