@@ -47,26 +47,13 @@ public record WriteCondition(
   }
 
   public void check(String existing, boolean exists, Instant modifiedAt) {
-    // Evaluate after the caller's locks. Capturing the clock before a lock wait could
-    // clamp a newly committed mutation to the earlier request's starting time.
-    Instant effective = ModificationDates.effective(modifiedAt, Instant.now());
-    if ((createOnly && exists)
-        || (mustExist && !exists)
-        || (!matches.isEmpty()
-            && (existing == null
-                || matches.stream()
-                    .noneMatch(tag -> !tag.startsWith("W/") && tag.equals(existing))))
-        || (exists
-            && unmodifiedSince != null
-            && effective != null
-            && effective.isAfter(unmodifiedSince))
-        || (existing != null
-            && excluded.stream().anyMatch(tag -> weak(tag).equals(weak(existing))))) {
+    try {
+      new org.busystack.dav.http.WriteCondition(
+              createOnly, mustExist, matches, excluded, unmodifiedSince)
+          .check(existing, exists, modifiedAt);
+    } catch (org.busystack.dav.protocol.DavException failure) {
+      if (failure.status() != 412) throw failure;
       throw new StoreException(StoreException.Kind.PRECONDITION);
     }
-  }
-
-  private static String weak(String tag) {
-    return tag.startsWith("W/") ? tag.substring(2) : tag;
   }
 }

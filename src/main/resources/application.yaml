@@ -1,5 +1,6 @@
 busystack:
   dav:
+    digest-enabled: false
     allow-sync-depth-one: false
     repair-local-observance-until: false
 spring:

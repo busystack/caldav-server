@@ -1082,7 +1082,14 @@ class PortalManagementIT {
     assertThat(changed.administrator()).isFalse();
     assertThat(changed.passwordHash()).isEqualTo(original.passwordHash());
     denied(() -> administration.edit(auth(owner, true), other, "Unrelated", "Denied"));
-    denied(() -> administration.edit(auth(admin, true), owner, original.displayName(), "Stale"));
+    assertThatThrownBy(
+            () -> administration.edit(auth(admin, true), owner, original.displayName(), "Stale"))
+        .isInstanceOfSatisfying(
+            org.busystack.dav.identity.IdentityFailure.class,
+            failure ->
+                assertThat(failure.kind())
+                    .isEqualTo(org.busystack.dav.identity.IdentityFailure.Kind.PRECONDITION));
+    assertThat(accounts.find(owner).displayName()).isEqualTo("Updated owner");
     denied(() -> administration.disable(auth(admin, true), owner, false));
     administration.disable(auth(admin, true), owner, true);
     assertThat(accounts.find(owner).enabled()).isFalse();

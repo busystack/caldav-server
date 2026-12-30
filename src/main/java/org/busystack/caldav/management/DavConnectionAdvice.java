@@ -44,6 +44,11 @@ public final class DavConnectionAdvice {
     this.compatibility = compatibility;
   }
 
+  @ModelAttribute("digestEnabled")
+  boolean digestEnabled() {
+    return management.digestEnabled();
+  }
+
   @ModelAttribute("davConnection")
   Connection connection(Authentication authentication) {
     var account = management.current(authentication);

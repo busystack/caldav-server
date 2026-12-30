@@ -158,3 +158,23 @@ certification.
 Each issued DAV credential contains a cryptographically random 256-bit secret and its credential UUID. The current verifier is versioned as `{dav-sha256-v1}` and hashes a fixed purpose label, UUID and secret using SHA-256. Verification uses a constant-time comparison. A fast verifier is appropriate for this generated entropy; human passwords retain BCrypt cost12. Plaintext secrets are displayed only at issuance and are absent from the database.
 
 Existing BCrypt DAV verifiers are verified with the established encoder and upgraded by a conditional database update. A concurrent revocation or replacement prevents that upgrade from restoring access. The focused PostgreSQL credential suite covers generated-secret verification, legacy upgrades and the revocation race. No process-local credential cache delays disabling or revocation; already authorized in-flight work follows the documented transaction boundary.
+
+## Optional DAV Digest profile
+
+Use one HTTPS Tomcat instance. Set SERVER_SSL_ENABLED=true and configure its
+operator-managed key store, then set BUSYSTACK_DAV_DIGEST_ENABLED=true.
+A proxy must use HTTPS to the application, preserve the complete encoded
+request path and query, and retain the configured context prefix. The
+default HTTP loopback Compose listener requires TLS configuration before
+enabling this option. The application rejects Digest startup without TLS.
+
+After recent local MFA, open Security, choose a new application password and
+select SHA-256 Digest. Copy both the per-device login name and the one-time
+secret. Existing Basic verifiers cannot be converted. Protect database access
+and backup files as credentials. Revoke individual entries in the same
+application password list. Changing the realm requires reissuance.
+
+Tomcat supplies challenges and verifies the request URI. Its nonce tracker
+is process-local. Clients must accept a new challenge on restart. Legacy MD5
+clients are unsupported. Browser login, Basic application credentials and
+locally issued OAuth tokens remain separate.

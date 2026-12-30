@@ -57,7 +57,7 @@ RFC4791’s [information page](https://www.rfc-editor.org/info/rfc4791/) lists R
 
 RFC5545’s [information page](https://www.rfc-editor.org/info/rfc5545/) lists RFC5546,6868,7529,7953,7986,9073,9074,9253,10051. RFC6868 parameter encoding is implemented. RFC10051 task data updates (duration without start, PENDING/FAILED, and preserved registered task metadata) are implemented through the official upstream model interfaces; optional server task automation is not advertised. iTIP/scheduling execution, availability and specialized new-component services remain outside this calendar-access profile; valid supported-resource extension properties are retained without promising to execute them. Non-Gregorian RSCALE processing is not advertised. RFC4918’s RFC5689 update does not require advertising extended collection creation. RFC5397,6578,6764 had no errata records in the checked inventory.
 
-Recheck the linked primary inventories when updating this contract or its libraries. Current test results, deliberate Digest/security and optional sync-Depth compatibility deviations remain explicit in the conformance matrix; no claim of literal compliance with every historical HTTP/WebDAV provision is made.
+Recheck the linked primary inventories when updating this contract or its libraries. Current test results, the optional SHA-256 Digest profile and explicit sync-Depth compatibility decisions remain explicit in the conformance matrix; no claim of literal compliance with every historical HTTP/WebDAV provision is made.
 
 Known RSVP values are checked before model construction so invalid booleans cannot
 be coerced into FALSE. LANGUAGE values are checked for BCP47 syntax through the
