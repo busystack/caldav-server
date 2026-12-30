@@ -761,14 +761,24 @@ class DavHttpIT {
     assertThat(send("PUT", existing, original).statusCode()).isEqualTo(201);
     assertThat(send("PUT", other + "source.ics", original).statusCode()).isEqualTo(201);
     String properties = propRequest("<D:sync-token/>");
-    String before = text(send("PROPFIND", calendar, properties, "Depth", "0"),
-        DavXml.DAV, "sync-token");
+    String before =
+        text(send("PROPFIND", calendar, properties, "Depth", "0"), DavXml.DAV, "sync-token");
     var duplicate = send("PUT", calendar + "other.ics", original);
     var changeUid = send("PUT", existing, event("changed-uid", "Changed"));
-    var copy = send("COPY", other + "source.ics", "",
-        "Destination", "https://calendar.example/team/dav" + calendar + "copy.ics");
-    var move = send("MOVE", other + "source.ics", "",
-        "Destination", "https://calendar.example/team/dav" + calendar + "move.ics");
+    var copy =
+        send(
+            "COPY",
+            other + "source.ics",
+            "",
+            "Destination",
+            "https://calendar.example/team/dav" + calendar + "copy.ics");
+    var move =
+        send(
+            "MOVE",
+            other + "source.ics",
+            "",
+            "Destination",
+            "https://calendar.example/team/dav" + calendar + "move.ics");
     for (var rejected : List.of(duplicate, changeUid, copy, move)) {
       assertThat(rejected.statusCode()).isEqualTo(403);
       Element conflict = DavXml.required(xml(rejected), DavXml.CAL, "no-uid-conflict");
@@ -777,8 +787,8 @@ class DavHttpIT {
     }
     assertThat(send("GET", existing, "").body()).isEqualTo(original);
     assertThat(send("GET", other + "source.ics", "").body()).isEqualTo(original);
-    assertThat(text(send("PROPFIND", calendar, properties, "Depth", "0"),
-        DavXml.DAV, "sync-token")).isEqualTo(before);
+    assertThat(text(send("PROPFIND", calendar, properties, "Depth", "0"), DavXml.DAV, "sync-token"))
+        .isEqualTo(before);
   }
 
   @Test
@@ -3244,39 +3254,54 @@ class DavHttpIT {
     assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
         .isEqualTo(404);
     String freeBusy = "<D:privilege><C:read-free-busy/></D:privilege>";
-    assertThat(send("ACL", calendar, aclBody(aclGrant(bob, freeBusy))).statusCode())
-        .isEqualTo(200);
-    UUID id = jdbc.queryForObject(
-        "SELECT id FROM public.collections WHERE owner_id=? AND name='availability-only'",
-        UUID.class, alice);
+    assertThat(send("ACL", calendar, aclBody(aclGrant(bob, freeBusy))).statusCode()).isEqualTo(200);
+    UUID id =
+        jdbc.queryForObject(
+            "SELECT id FROM public.collections WHERE owner_id=? AND name='availability-only'",
+            UUID.class,
+            alice);
     String sharedHome = "/calendars/" + bob + "/";
     String shared = sharedHome + id + "/";
     var acl = send("PROPFIND", calendar, propRequest("<D:acl/>"), "Depth", "0");
     assertThat(acl.body()).contains("read-free-busy");
     for (String target : List.of(calendar, shared, sharedHome)) {
-      var result = sendAs("REPORT", target, report, bobAuth,
-          "Depth", target.equals(sharedHome) ? "infinity" : "1");
+      var result =
+          sendAs(
+              "REPORT",
+              target,
+              report,
+              bobAuth,
+              "Depth",
+              target.equals(sharedHome) ? "infinity" : "1");
       assertThat(result.statusCode()).isEqualTo(200);
-      assertThat(result.body()).contains("20261027T100000Z/20261027T110000Z")
+      assertThat(result.body())
+          .contains("20261027T100000Z/20261027T110000Z")
           .doesNotContain("Private appointment", "private-uid", "private.ics");
     }
-    assertThat(sendAs("PROPFIND", sharedHome, propRequest("<D:displayname/>"), bobAuth,
-        "Depth", "1").body()).doesNotContain(id.toString(), "availability-only");
+    assertThat(
+            sendAs("PROPFIND", sharedHome, propRequest("<D:displayname/>"), bobAuth, "Depth", "1")
+                .body())
+        .doesNotContain(id.toString(), "availability-only");
     assertThat(sendAs("GET", shared + "private.ics", "", bobAuth).statusCode()).isIn(403, 404);
-    assertThat(sendAs("REPORT", shared, query("<C:comp-filter name='VEVENT'/>"), bobAuth,
-        "Depth", "1").statusCode()).isIn(403, 404);
+    assertThat(
+            sendAs("REPORT", shared, query("<C:comp-filter name='VEVENT'/>"), bobAuth, "Depth", "1")
+                .statusCode())
+        .isIn(403, 404);
     assertThat(sendAs("REPORT", shared, sync("", 20), bobAuth, "Depth", "0").statusCode())
         .isIn(403, 404);
     assertThat(sendAs("PUT", shared + "new.ics", event("new", "No write"), bobAuth).statusCode())
         .isIn(403, 404);
-    UUID group = groupDirectory.create(groupAdministrator(), "Availability group", java.util.Set.of("bob"));
+    UUID group =
+        groupDirectory.create(groupAdministrator(), "Availability group", java.util.Set.of("bob"));
     assertThat(send("ACL", calendar, aclBody(aclGrant(group, freeBusy))).statusCode())
         .isEqualTo(200);
     assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
         .isEqualTo(200);
     String read = "<D:privilege><D:read/></D:privilege>";
-    assertThat(send("ACL", calendar, aclBody(aclGrant(group, freeBusy) + aclGrant(bob, read)))
-        .statusCode()).isEqualTo(200);
+    assertThat(
+            send("ACL", calendar, aclBody(aclGrant(group, freeBusy) + aclGrant(bob, read)))
+                .statusCode())
+        .isEqualTo(200);
     assertThat(sendAs("GET", shared + "private.ics", "", bobAuth).statusCode()).isEqualTo(200);
     assertThat(send("ACL", calendar, aclBody("")).statusCode()).isEqualTo(200);
     assertThat(sendAs("REPORT", calendar, report, bobAuth, "Depth", "1").statusCode())
@@ -3295,11 +3320,7 @@ class DavHttpIT {
             DavXml.DAV,
             "sync-token");
     for (String abstractName :
-        List.of(
-            "read-current-user-privilege-set",
-            "write-properties",
-            "bind",
-            "unbind")) {
+        List.of("read-current-user-privilege-set", "write-properties", "bind", "unbind")) {
       String element = "D:" + abstractName;
       var failure =
           send(
@@ -3717,36 +3738,86 @@ class DavHttpIT {
   }
 
   @Test
+  void calendarObjectMediaAndMissingParentErrorsHaveNamedConditions() throws Exception {
+    String calendar = create("calendar-media", "VEVENT");
+    String resource = calendar + "item.ics";
+    String body = event("calendar-media", "Original");
+    assertThat(send("PUT", resource, body, "Content-Type",
+        "text/calendar;version=\"2.0\";charset=UTF-8").statusCode()).isEqualTo(201);
+    for (String type : List.of("application/json", "text/calendar;version=1.0",
+        "text/calendar;charset=ISO-8859-1")) {
+      var rejected = send("PUT", resource, body, "Content-Type", type);
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "supported-calendar-data")).isNotNull();
+    }
+    String missing = home + "no-parent/";
+    var put = send("PUT", missing + "item.ics", body);
+    var copy = send("COPY", resource, "",
+        "Destination", "https://calendar.example/team/dav" + missing + "item.ics");
+    var move = send("MOVE", resource, "",
+        "Destination", "https://calendar.example/team/dav" + missing + "item.ics");
+    var create = send("MKCALENDAR", missing + "child/", "");
+    for (var rejected : List.of(put, copy, move, create)) {
+      assertThat(rejected.statusCode()).isEqualTo(409);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "calendar-collection-location-ok"))
+          .isNotNull();
+    }
+    assertThat(send("GET", resource, "").body()).isEqualTo(body);
+    assertThat(send("GET", missing, "").statusCode()).isEqualTo(404);
+  }
+
+  @Test
   void reportPreconditionsApplyEvenToEmptyCollections() throws Exception {
     String calendar = create("empty-report-preconditions", "VEVENT");
     String baseline = query("<C:comp-filter name='VEVENT'/>");
     assertThat(send("REPORT", calendar, baseline, "Depth", "1").statusCode()).isEqualTo(207);
     var badType =
-        send("REPORT", calendar, baseline.replace("<C:calendar-data/>",
-            "<C:calendar-data content-type='application/json'/>"), "Depth", "1");
+        send(
+            "REPORT",
+            calendar,
+            baseline.replace(
+                "<C:calendar-data/>", "<C:calendar-data content-type='application/json'/>"),
+            "Depth",
+            "1");
     assertThat(badType.statusCode()).isEqualTo(403);
-    assertThat(xml(badType).getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data")
-        .getLength()).isEqualTo(1);
-    var badNesting = send("REPORT", calendar,
-        query("<C:comp-filter name='VTODO'><C:comp-filter name='VEVENT'/></C:comp-filter>"),
-        "Depth", "1");
+    assertThat(
+            xml(badType).getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data").getLength())
+        .isEqualTo(1);
+    var badNesting =
+        send(
+            "REPORT",
+            calendar,
+            query("<C:comp-filter name='VTODO'><C:comp-filter name='VEVENT'/></C:comp-filter>"),
+            "Depth",
+            "1");
     assertThat(badNesting.statusCode()).isEqualTo(403);
     assertThat(xml(badNesting).getElementsByTagNameNS(DavXml.CAL, "valid-filter").getLength())
         .isEqualTo(1);
-    var badProperty = send("REPORT", calendar,
-        query("<C:comp-filter name='VEVENT'><C:prop-filter name='SUMMARY'>"
-            + "<C:time-range start='20261027T000000Z'/></C:prop-filter></C:comp-filter>"),
-        "Depth", "1");
+    var badProperty =
+        send(
+            "REPORT",
+            calendar,
+            query(
+                "<C:comp-filter name='VEVENT'><C:prop-filter name='SUMMARY'>"
+                    + "<C:time-range start='20261027T000000Z'/></C:prop-filter></C:comp-filter>"),
+            "Depth",
+            "1");
     assertThat(badProperty.statusCode()).isEqualTo(403);
     assertThat(xml(badProperty).getElementsByTagNameNS(DavXml.CAL, "valid-filter").getLength())
         .isEqualTo(1);
-    String multiget = "<C:calendar-multiget xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'>"
-        + "<D:prop><C:calendar-data version='1.0'/></D:prop>"
-        + "<D:href>/team/dav" + calendar + "missing.ics</D:href></C:calendar-multiget>";
+    String multiget =
+        "<C:calendar-multiget xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'>"
+            + "<D:prop><C:calendar-data version='1.0'/></D:prop>"
+            + "<D:href>/team/dav"
+            + calendar
+            + "missing.ics</D:href></C:calendar-multiget>";
     var badVersion = send("REPORT", calendar, multiget);
     assertThat(badVersion.statusCode()).isEqualTo(403);
-    assertThat(xml(badVersion).getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data")
-        .getLength()).isEqualTo(1);
+    assertThat(
+            xml(badVersion)
+                .getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data")
+                .getLength())
+        .isEqualTo(1);
   }
 
   @Test

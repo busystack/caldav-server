@@ -284,9 +284,13 @@ public class CalendarStore {
     condition.check(
         old == null ? null : old.etag(), old != null, old == null ? null : old.modifiedAt());
     if (old != null && !old.uid().equals(uid)) throw StoreException.uidConflict(name);
-    var duplicate = jdbc.queryForList(
-        "SELECT name FROM public.calendar_resources WHERE collection_id=? AND uid=? AND name<>?",
-        String.class, collectionId, uid, name);
+    var duplicate =
+        jdbc.queryForList(
+            "SELECT name FROM public.calendar_resources WHERE collection_id=? AND uid=? AND name<>?",
+            String.class,
+            collectionId,
+            uid,
+            name);
     if (!duplicate.isEmpty()) throw StoreException.uidConflict(duplicate.getFirst());
     long next = c.revision() + 1;
     String etag = etag(content);
@@ -662,7 +666,8 @@ public class CalendarStore {
             c.id(),
             actor);
     if (permissions.isEmpty()
-        || access == StoreException.RequiredAccess.READ && permissions.getFirst().equals("FREE_BUSY")
+        || access == StoreException.RequiredAccess.READ
+            && permissions.getFirst().equals("FREE_BUSY")
         || access == StoreException.RequiredAccess.WRITE && !permissions.getFirst().equals("WRITE"))
       throw new StoreException(StoreException.Kind.FORBIDDEN, access, c.id());
   }

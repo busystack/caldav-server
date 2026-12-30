@@ -493,7 +493,8 @@ final class DavProperties {
         Element ace = add(value, d("ace"));
         text(add(ace, d("principal")), d("href"), principal(member.account()));
         Element grant = add(ace, d("grant"));
-        add(add(grant, d("privilege")),
+        add(
+            add(grant, d("privilege")),
             member.permission().equals("FREE_BUSY") ? c("read-free-busy") : d("read"));
         if (member.permission().equals("WRITE")) add(add(grant, d("privilege")), d("write"));
         if (node.kind() == DavNode.Kind.RESOURCE)

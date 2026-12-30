@@ -502,8 +502,9 @@ public class DavStore {
     calendars.freeBusyCollection(actor, collection);
     var name = new QName("urn:ietf:params:xml:ns:caldav", "calendar-timezone");
     return readProperties(
-        new PropertyTarget("dav_collection_properties", "collection_id=?", List.of(collection)),
-        Set.of(name)).get(name);
+            new PropertyTarget("dav_collection_properties", "collection_id=?", List.of(collection)),
+            Set.of(name))
+        .get(name);
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

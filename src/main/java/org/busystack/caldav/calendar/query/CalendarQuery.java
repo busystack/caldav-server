@@ -244,13 +244,14 @@ public final class CalendarQuery {
       if (++count > limits.maximumFilterNodes() || node.depth() > 16) throw QueryException.limit();
       var current = node.filter();
       if (current.timeRange() != null
-          && !Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL,
-              Component.VALARM).contains(current.name())) throw unsupported();
+          && !Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL, Component.VALARM)
+              .contains(current.name())) throw unsupported();
       for (var p : current.properties()) {
         if (p.timeRange() != null
             && !Set.of(COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED)
                 .contains(p.name()))
-          throw QueryException.invalid("A property time-range requires a DATE or DATE-TIME property");
+          throw QueryException.invalid(
+              "A property time-range requires a DATE or DATE-TIME property");
         count += 1 + p.parameters().size();
         if (count > limits.maximumFilterNodes()) throw QueryException.limit();
       }
@@ -258,8 +259,13 @@ public final class CalendarQuery {
         var name = child.name();
         if (name.equals("VCALENDAR")
             || !current.name().equals("VCALENDAR")
-                && Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL,
-                    Component.VFREEBUSY, Component.VTIMEZONE).contains(name)
+                && Set.of(
+                        Component.VEVENT,
+                        Component.VTODO,
+                        Component.VJOURNAL,
+                        Component.VFREEBUSY,
+                        Component.VTIMEZONE)
+                    .contains(name)
             || name.equals(Component.VALARM)
                 && !Set.of(Component.VEVENT, Component.VTODO).contains(current.name()))
           throw QueryException.invalid("Calendar components cannot be nested in that order");

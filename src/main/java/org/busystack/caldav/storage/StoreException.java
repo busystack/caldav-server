@@ -35,7 +35,10 @@ public class StoreException extends RuntimeException {
   }
 
   private StoreException(
-      Kind kind, RequiredAccess requiredAccess, java.util.UUID collection, String conflictingResource) {
+      Kind kind,
+      RequiredAccess requiredAccess,
+      java.util.UUID collection,
+      String conflictingResource) {
     super(kind.name());
     if (requiredAccess != null && (kind != Kind.FORBIDDEN || collection == null))
       throw new IllegalArgumentException("Access failures require a collection");

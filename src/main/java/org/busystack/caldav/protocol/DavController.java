@@ -381,12 +381,8 @@ final class DavController {
       UUID actor, List<String> parts, HttpServletRequest request, byte[] body) {
     if (parts.size() < 4 || request.getRequestURI().endsWith("/"))
       throw new DavException(409, null);
-    String type = request.getContentType();
-    if (type != null && !type.split(";", 2)[0].trim().equalsIgnoreCase("text/calendar"))
-      throw new DavException(415, c("supported-calendar-data"));
-    DavNode parent = resources.resolve(actor, parts.subList(0, parts.size() - 1));
-    if (parent.kind() != DavNode.Kind.CALENDAR)
-      throw new DavException(409, c("calendar-collection-location-ok"));
+    checkCalendarMediaType(request.getContentType());
+    DavNode parent = calendarObjectParent(actor, parts);
     DavStore.PutResult result;
     try {
       result =
@@ -409,6 +405,37 @@ final class DavController {
     return response.body(new byte[0]);
   }
 
+  private static void checkCalendarMediaType(String header) {
+    if (header == null) return;
+    QName failure = c("supported-calendar-data");
+    try {
+      var type = org.springframework.http.MediaType.parseMediaType(header);
+      var version = type.getParameter("version");
+      if (!type.getType().equalsIgnoreCase("text")
+          || !type.getSubtype().equalsIgnoreCase("calendar")
+          || type.getCharset() != null && !type.getCharset().equals(StandardCharsets.UTF_8)
+          || version != null && !Set.of("2.0", "\"2.0\"").contains(version))
+        throw new DavException(403, failure);
+    } catch (IllegalArgumentException invalidMediaType) {
+      throw new DavException(403, failure);
+    }
+  }
+
+  private DavNode calendarObjectParent(UUID actor, List<String> parts) {
+    var failure = new DavException(409, c("calendar-collection-location-ok"));
+    try {
+      DavNode parent = resources.resolve(actor, parts.subList(0, parts.size() - 1));
+      if (parent.kind() != DavNode.Kind.CALENDAR) throw failure;
+      return parent;
+    } catch (DavException ex) {
+      if (ex.status() == 404) throw failure;
+      throw ex;
+    } catch (StoreException ex) {
+      if (ex.kind() == StoreException.Kind.NOT_FOUND) throw failure;
+      throw ex;
+    }
+  }
+
   private ResponseEntity<byte[]> delete(
       UUID actor, List<String> parts, HttpServletRequest request) {
     DavNode node = resources.resolve(actor, parts);
@@ -419,8 +446,7 @@ final class DavController {
       if (depth(request, 20) != 20) throw new DavException(400, null);
       store.deleteBinding(
           actor, node.principal(), node.relativePath(), HttpConditions.write(request, paths));
-    }
-    else return methodNotAllowed(actor, parts, null);
+    } else return methodNotAllowed(actor, parts, null);
     return ResponseEntity.noContent().build();
   }
 
@@ -465,8 +491,12 @@ final class DavController {
     try {
       store.create(actor, home, relative, display, component, values);
     } catch (StoreException failure) {
-      if (failure.kind() == StoreException.Kind.EXISTS && method.equals("MKCALENDAR"))
-        throw new DavException(405, d("resource-must-be-null"));
+      if (method.equals("MKCALENDAR")) {
+        if (failure.kind() == StoreException.Kind.EXISTS)
+          throw new DavException(405, d("resource-must-be-null"));
+        if (failure.kind() == StoreException.Kind.CONFLICT)
+          throw new DavException(409, c("calendar-collection-location-ok"));
+      }
       throw failure;
     }
     return ResponseEntity.status(201).header("Location", paths.href(parts, true)).body(new byte[0]);
@@ -589,8 +619,7 @@ final class DavController {
     boolean created;
     if (source.kind() == DavNode.Kind.RESOURCE) {
       if (target.size() < 4) throw new DavException(409, null);
-      DavNode parent = resources.resolve(actor, target.subList(0, target.size() - 1));
-      if (parent.kind() != DavNode.Kind.CALENDAR) throw new DavException(409, null);
+      DavNode parent = calendarObjectParent(actor, target);
       created =
           store.transferResource(
               actor,
@@ -913,8 +942,7 @@ final class DavController {
                 .map(
                     candidate ->
                         new CalendarFreeBusy.Source(
-                            CalendarContent.parse(
-                                candidate.resource().content(), "VEVENT"),
+                            CalendarContent.parse(candidate.resource().content(), "VEVENT"),
                             timezones.computeIfAbsent(
                                 candidate.collectionId(), id -> freeBusyTimezone(actor, id))))
                 .iterator();
@@ -1026,7 +1054,9 @@ final class DavController {
   private ResponseEntity<byte[]> uidConflict(HttpServletRequest request, String resourceName) {
     if (resourceName == null) return error(403, c("no-uid-conflict"));
     String target =
-        request.getMethod().equals("PUT") ? request.getRequestURI() : request.getHeader("Destination");
+        request.getMethod().equals("PUT")
+            ? request.getRequestURI()
+            : request.getHeader("Destination");
     List<String> path = new ArrayList<>(paths.parse(target));
     path.set(path.size() - 1, resourceName);
     var document = document();

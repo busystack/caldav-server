@@ -56,7 +56,9 @@ final class DavResources {
     String relative = String.join("/", parts.subList(2, parts.size()));
     try {
       var entry =
-          freeBusy ? store.resolveForFreeBusy(actor, home, relative) : store.resolve(actor, home, relative);
+          freeBusy
+              ? store.resolveForFreeBusy(actor, home, relative)
+              : store.resolve(actor, home, relative);
       return new DavNode(
           parts,
           entry.binding().calendar() ? DavNode.Kind.CALENDAR : DavNode.Kind.FOLDER,
@@ -238,9 +240,7 @@ final class DavResources {
                   ? (freeBusy
                           ? calendars.freeBusyBatch(actor, calendar.collectionId(), after)
                           : calendars.resourceBatch(actor, calendar.collectionId(), after))
-                      .stream()
-                      .map(item -> candidate(calendar, item.metadata(), item))
-                      .toList()
+                      .stream().map(item -> candidate(calendar, item.metadata(), item)).toList()
                   : calendars.metadataBatch(actor, calendar.collectionId(), after, 128).stream()
                       .map(item -> candidate(calendar, item, null))
                       .toList();
