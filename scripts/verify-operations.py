@@ -229,8 +229,35 @@ def verify(args, initial_version):
             if initial_version is not None:
                 # Create an historical schema, not a current initializer against missing
                 # future security tables. This is explicitly a database fixture.
-                compose(environment, "run", "--rm", "--no-deps", "application",
-                    "--spring.main.web-application-type=none", "--spring.flyway.target=" + initial_version)
+                # Use only the legacy migration stream from the exact image. A current
+                # application startup must run through V19 before common adoption.
+                assert initial_version == "9"
+                compose(environment, "run", "--rm", "-T", "--no-deps",
+                        "--entrypoint", "/bin/bash", "application", "-es", content="""
+set -euo pipefail
+cd "$(mktemp -d)"
+jar xf /opt/busystack/application.jar BOOT-INF/lib BOOT-INF/classes/db/migration
+cat > CreateV9.java <<'JAVA'
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.flywaydb.core.Flyway;
+
+class CreateV9 {
+    public static void main(String[] args) throws Exception {
+        var flyway = Flyway.configure()
+                .dataSource(System.getenv("SPRING_DATASOURCE_URL"),
+                        System.getenv("SPRING_DATASOURCE_USERNAME"),
+                        Files.readString(Path.of("/run/secrets/spring.datasource.password")).strip())
+                .locations("classpath:db/migration").target("9")
+                .cleanDisabled(true).validateOnMigrate(true).load();
+        flyway.migrate();
+        if (!"9".equals(flyway.info().current().getVersion().getVersion()))
+            throw new IllegalStateException("Expected a V9-only fixture");
+    }
+}
+JAVA
+java -cp 'BOOT-INF/classes:BOOT-INF/lib/*' CreateV9.java
+""")
                 sql(environment, "INSERT INTO accounts(id,username,display_name,password_hash,administrator) VALUES (gen_random_uuid(),'opsadmin','Operations Administrator','qualification-unusable-verifier',true);")
                 print("OPERATIONS_V9_SCHEMA_ONLY_FIXTURE_NO_CURRENT_BOOTSTRAP", flush=True)
             else:
@@ -248,7 +275,6 @@ def verify(args, initial_version):
                     "--busystack.bootstrap=true",
                     "--busystack.bootstrap-username=opsadmin",
                     "--busystack.bootstrap-password-file=/bootstrap-password",
-                    *([] if initial_version is None else ["--spring.flyway.target=" + initial_version]),
                 )
             print("OPERATIONS_SCHEMA_VERSIONS=" + sql(environment, "SELECT string_agg(version,',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success AND version IS NOT NULL;"), flush=True)
             content = (
