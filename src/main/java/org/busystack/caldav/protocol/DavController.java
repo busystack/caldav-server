@@ -26,6 +26,9 @@ import org.busystack.caldav.config.DeploymentProperties;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.http.HttpDateValues;
+import org.busystack.dav.protocol.DavException;
+import org.busystack.dav.protocol.DavIf;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -240,12 +243,12 @@ final class DavController {
   private void evaluateIf(UUID actor, HttpServletRequest request) {
     var values = java.util.Collections.list(request.getHeaders("If"));
     if (values.isEmpty()) return;
-    DavIf condition = DavIf.parse(String.join(" ", values), request.getRequestURI(), paths);
+    DavIf condition = DavIf.parse(String.join(" ", values), request.getRequestURI(), paths::parse);
     if (!condition.matchesStates(
         parts -> {
           try {
             DavNode node = resources.resolve(actor, parts);
-            return new DavIf.ResourceState(
+            return DavIf.ResourceState.of(
                 node.metadata() == null ? null : node.metadata().etag(),
                 node.kind() == DavNode.Kind.CALENDAR
                     ? calendars.currentSyncToken(actor, node.collectionId())

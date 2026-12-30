@@ -1,6 +1,6 @@
 # Local observance UNTIL input compatibility
 
-BusyStack defaults to one narrowly defined calendar admission repair. In an RRULE directly in
+BusyStack rejects invalid local boundaries by default. An optional repair is available. In an RRULE directly in
 `VCALENDAR → VTIMEZONE → STANDARD` or `DAYLIGHT`, a local DATE-TIME UNTIL is converted to UTC
 by subtracting that observance's own TZOFFSETFROM. For example, `20260308T020000` with
 `TZOFFSETFROM:-0800` becomes `20260308T100000Z`. No host timezone, current offset, User-Agent,
@@ -13,16 +13,15 @@ which requires valid submitted calendar data. The original input is invalid unde
 Validating the corrected stored representation does not make this an unconditional standards
 conformance claim. The independent standards audit and historical rejection evidence are retained.
 
-Disable only this repair to restore the preceding rejection policy:
+Enable the compatibility policy for clients that require it.
 
 ```sh
-export BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL=false
+export BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL=true
 docker compose up -d application
 ```
 
-The equivalent JAR property is `busystack.dav.repair-local-observance-until=false`.
-The executable and Compose both default to true. The separate approved sync Depth compatibility
-setting and the HTTPS DAV credential/Bearer authentication profile are unchanged.
+The equivalent JAR property is `busystack.dav.repair-local-observance-until=true`.
+The executable and Compose both default to false. Sync Depth compatibility is independent.
 
 The application-owned adapter retains component boundaries and original octets. It unfolds only
 for inspection and refolds changed RRULE lines as necessary; all unrelated bytes remain intact.

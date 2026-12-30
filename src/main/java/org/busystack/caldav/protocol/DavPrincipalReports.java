@@ -14,6 +14,7 @@ import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.query.FloatingTimezone;
 import org.busystack.caldav.storage.DavStore;
+import org.busystack.dav.protocol.DavException;
 import org.springframework.http.ResponseEntity;
 import org.w3c.dom.Element;
 

@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.protocol.DavException;
 import org.springframework.stereotype.Service;
 
 @Service

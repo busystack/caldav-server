@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.busystack.caldav.account.AccountService;
+import org.busystack.dav.http.HttpDateValues;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,9 @@ import org.w3c.dom.Element;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
       "busystack.public-base-url=https://calendar.example/team",
-      "busystack.issuer=https://calendar.example/team"
+      "busystack.issuer=https://calendar.example/team",
+      "busystack.dav.allow-sync-depth-one=true",
+      "busystack.dav.repair-local-observance-until=true"
     })
 @org.springframework.test.annotation.DirtiesContext(
     classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)

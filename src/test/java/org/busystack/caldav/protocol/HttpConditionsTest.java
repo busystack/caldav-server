@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.*;
 import java.net.URI;
 import org.busystack.caldav.config.DeploymentProperties;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.http.HttpDateValues;
+import org.busystack.dav.protocol.DavException;
+import org.busystack.dav.protocol.DavIf;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -42,24 +45,26 @@ class HttpConditionsTest {
   @Test
   void davBooleanListsDistinguishStateTokensFromEtags() {
     String target = "/team/dav/calendars/user/events/item.ics";
-    var disjunction = DavIf.parse("([\"a\"] Not [\"b\"]) ([\"c\"])", target, paths);
+    var disjunction = DavIf.parse("([\"a\"] Not [\"b\"]) ([\"c\"])", target, paths::parse);
     assertThat(disjunction.matches("\"a\"")).isTrue();
     assertThat(disjunction.matches("\"c\"")).isTrue();
     assertThat(disjunction.matches("\"b\"")).isFalse();
-    var complement = DavIf.parse("(Not [\"a\"]) ([\"b\"])", target, paths);
+    var complement = DavIf.parse("(Not [\"a\"]) ([\"b\"])", target, paths::parse);
     assertThat(complement.matches("\"c\"")).isTrue();
     assertThat(complement.matches("\"a\"")).isFalse();
     var state =
         DavIf.parse(
-            "(<urn:busystack:sync:current>) (Not <urn:uuid:unknown-lock> [\"a\"])", target, paths);
+            "(<urn:busystack:sync:current>) (Not <urn:uuid:unknown-lock> [\"a\"])",
+            target,
+            paths::parse);
     assertThat(
             state.matchesStates(
-                parts -> new DavIf.ResourceState(null, "urn:busystack:sync:current")))
+                parts -> DavIf.ResourceState.of(null, "urn:busystack:sync:current")))
         .isTrue();
-    assertThat(state.matchesStates(parts -> new DavIf.ResourceState("\"a\"", null))).isTrue();
+    assertThat(state.matchesStates(parts -> DavIf.ResourceState.of("\"a\"", null))).isTrue();
     assertThat(state.matchesStates(parts -> DavIf.ResourceState.ABSENT)).isFalse();
     assertThat(
-            DavIf.parse("(Not <urn:uuid:unknown-lock>)", target, paths)
+            DavIf.parse("(Not <urn:uuid:unknown-lock>)", target, paths::parse)
                 .matchesStates(parts -> DavIf.ResourceState.ABSENT))
         .isTrue();
   }
@@ -70,7 +75,7 @@ class HttpConditionsTest {
         DavIf.parse(
             "<https://calendar.example/team/dav/calendars/user/events/other.ics> ([\"a\"]) <https://calendar.example/team/dav/calendars/user/events/item.ics> ([\"b\"])",
             "/team/dav/calendars/user/events/item.ics",
-            paths);
+            paths::parse);
     assertThat(tagged.matchesAll(parts -> parts.getLast().equals("other.ics") ? "\"a\"" : "\"b\""))
         .isTrue();
     assertThat(tagged.matchesAll(parts -> "\"a\"")).isFalse();
@@ -79,7 +84,8 @@ class HttpConditionsTest {
           "()", "([\"a\"]", "Not [\"a\"]", "(garbage)", "([\"a\"]) trailing", "([\"a\"]) <urn:bad>"
         })
       assertThatThrownBy(
-              () -> DavIf.parse(malformed, "/team/dav/calendars/user/events/item.ics", paths))
+              () ->
+                  DavIf.parse(malformed, "/team/dav/calendars/user/events/item.ics", paths::parse))
           .isInstanceOf(DavException.class);
   }
 

@@ -3,6 +3,7 @@ package org.busystack.caldav.protocol;
 import static org.assertj.core.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
+import org.busystack.dav.protocol.DavException;
 import org.junit.jupiter.api.Test;
 
 class DavXmlTest {

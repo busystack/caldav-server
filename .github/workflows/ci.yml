@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -42,6 +43,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Resolve the pinned common candidate in a clean Maven cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-common.sh
       - name: Install the exact pinned Temurin JDK
         run: bash scripts/install-ci-jdk.sh
       - name: Install pinned independent CalDAV client test dependencies
@@ -81,7 +86,7 @@ jobs:
         run: docker build --tag busystack-passkey-browser:qualification qualification/passkeys
       - name: Verify browser WebAuthn and MFA over trusted test TLS
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --groups | tee target/browser-qualification.txt
-      - name: Verify explicit strict synchronization override over real HTTPS
+      - name: Verify strict installation defaults over real HTTPS
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --groups --strict-sync-depth | tee target/strict-browser-qualification.txt
       - name: Verify HTTPS reverse proxy with preserved servlet path
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --proxy --groups | tee target/proxy-qualification.txt
@@ -132,6 +137,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Resolve the pinned common candidate in a clean Maven cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-common.sh
       - name: Install the exact pinned Temurin JDK
         run: bash scripts/install-ci-jdk.sh
       - name: Generate runtime inventory and verify advisory gate failure behavior

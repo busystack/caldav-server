@@ -11,6 +11,7 @@ import java.util.List;
 import org.busystack.caldav.calendar.query.CalendarDataProjection;
 import org.busystack.caldav.calendar.query.CalendarFilter;
 import org.busystack.caldav.calendar.query.TimeRange;
+import org.busystack.dav.protocol.DavException;
 import org.w3c.dom.Element;
 
 /** XML grammar belongs to the protocol; calendaring filters are immutable semantic values. */

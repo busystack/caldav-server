@@ -63,7 +63,7 @@ def observe(checkpoint, environment, python, output):
     variables.update(BUSYSTACK_CLIENT_URL=checkpoint.base + '/dav/',
         BUSYSTACK_CLIENT_USER=checkpoint.saved['username'], BUSYSTACK_CLIENT_SECRET_FILE=str(secret),
         BUSYSTACK_CLIENT_CA=str(checkpoint.ca),
-        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT='setting absent; Compose/application default')
+        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT='explicit true client compatibility')
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     metadata = {'status': 'running', 'startedAt': datetime.now(timezone.utc).isoformat(),

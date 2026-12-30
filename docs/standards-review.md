@@ -43,7 +43,7 @@ Other verified RFC5545 editorial corrections (2497,4414,2038,2516,2527,3747,5602
 
 ## Correction review of protocol boundaries
 
-The correction pass rechecks [RFC 6578 §§3.3, 3.6–3.7](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.3): standard synchronization uses header depth zero, and truncation is represented within the multistatus result with continuation state. The default `Depth: 1` acceptance is a deliberate header exception restricted to XML `sync-level=1`; it does not claim strict compliance with §3.3. Explicit strict configuration rejects nonzero depth. No user-agent detection or broader traversal is introduced.
+The correction pass rechecks [RFC 6578 §§3.3, 3.6–3.7](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.3): standard synchronization uses header depth zero, and truncation is represented within the multistatus result with continuation state. Optional `Depth: 1` acceptance is a deliberate header exception restricted to XML `sync-level=1`; it does not claim strict compliance with §3.3. Strict default configuration rejects nonzero depth. No user-agent detection or broader traversal is introduced.
 
 [ADR 0004](adr/0004-resumable-synchronization.md) defines the fixed high-watermark traversal, immutable resource/property versions, replayable continuation boundaries and commit-safe collection revisions. Row and serialized/construction-work budgets bound each report. The returned continuation covers only emitted changes; later writes are obtained after that traversal completes. Current authorization, account status, collection generation, retention and recovery state remain mandatory on every page. Complete bounded PROPFIND responses retain explicit limit errors; synchronization supplies the resumable path.
 

@@ -16,7 +16,7 @@ def verify(checkpoint, configuration):
         BUSYSTACK_CLIENT_USER=checkpoint.saved["username"],
         BUSYSTACK_CLIENT_SECRET_FILE=str(secret),
         BUSYSTACK_CLIENT_CA=str(checkpoint.ca),
-        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT="setting omitted; packaged application default",
+        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT="explicit true client compatibility",
         BUSYSTACK_THUNDERBIRD_BINARY=configuration["thunderbird"],
     )
     results = []

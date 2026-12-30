@@ -1,6 +1,7 @@
 busystack:
   dav:
-    allow-sync-depth-one: true
+    allow-sync-depth-one: false
+    repair-local-observance-until: false
 spring:
   session:
     timeout: 30m

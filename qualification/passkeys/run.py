@@ -82,7 +82,7 @@ def main():
     parser.add_argument("--evidence-directory", type=Path, default=ROOT / "target/qualification/portal-browser",
                         help="Parent directory for local browser qualification evidence")
     parser.add_argument("--workload-output", default=str(ROOT / "target/qualification/workload.json"))
-    parser.add_argument("--strict-sync-depth", action="store_true", help="Explicit false override; default qualification leaves the setting absent")
+    parser.add_argument("--strict-sync-depth", action="store_true", help="Use strict installation defaults instead of client compatibility")
     parser.add_argument("--thunderbird-binary", default=os.environ.get("BUSYSTACK_THUNDERBIRD_BINARY", str(ROOT / ".client-tools/thunderbird/thunderbird")))
     args = parser.parse_args()
     if args.gnome_only:
@@ -92,11 +92,11 @@ def main():
     if args.gnome and args.oidc:
         parser.error("The installed GNOME fixture uses localhost TLS, not the browser container's reserved OIDC hostnames")
     if args.clients and (not args.restore or args.oidc or args.strict_sync_depth):
-        parser.error("--clients requires local --restore and the default synchronization compatibility profile")
+        parser.error("--clients requires local --restore and the explicit client synchronization compatibility profile")
     if args.clients and (not Path(args.client_python).is_file() or not os.access(args.thunderbird_binary, os.X_OK)):
         parser.error("--clients requires the pinned Python environment and native Thunderbird binary")
     if args.workload and args.strict_sync_depth:
-        parser.error("Independent client workload requires the default sync accommodation; strict override has its own protocol checks")
+        parser.error("Independent client workload requires the explicit client sync accommodation; strict override has its own protocol checks")
     if args.workload and (not args.restore or args.oidc):
         parser.error("--workload requires the local --restore profile")
     if args.workload and not Path(args.client_python).is_file():
@@ -124,7 +124,7 @@ def main():
     print("BROWSER_PROFILE=" + ("proxy-cross-site-oidc" if args.oidc else "proxy-team" if args.proxy else "embedded-tls" + args.context_path), flush=True)
     print("BROWSER_GROUP_WORKFLOW=" + ("required" if args.groups else "unexecuted"), flush=True)
     print("HTTPS_RESTORE_WORKFLOW=" + ("required" if args.restore else "unexecuted"), flush=True)
-    print("DAV_SYNC_DEPTH_INPUT=" + ("explicit false strict override" if args.strict_sync_depth else "setting absent; Compose/application default"), flush=True)
+    print("DAV_SYNC_DEPTH_INPUT=" + ("strict installation defaults" if args.strict_sync_depth else "explicit true client compatibility"), flush=True)
     with tempfile.TemporaryDirectory(prefix="busystack-browser-") as temporary:
         directory = Path(temporary)
         directory.chmod(0o700)
@@ -166,8 +166,10 @@ def main():
             BUSYSTACK_ALLOW_INSECURE_LOCAL="false",
         )
         environment.pop("BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE", None)
-        if args.strict_sync_depth:
-            environment["BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"] = "false"
+        environment.pop("BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL", None)
+        if not args.strict_sync_depth:
+            environment["BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"] = "true"
+            environment["BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL"] = "true"
         issuer = None
         if args.oidc:
             operations.execute(["docker", "image", "inspect", oidc.IMAGE], environment)
@@ -217,7 +219,7 @@ def main():
                     "--volume", f"{directory / 'upstream-password'}:/fixture/upstream-password:ro", "--env", "BUSYSTACK_BROWSER_OIDC=true",
                     "--env", "BUSYSTACK_UPSTREAM_USERNAME=" + oidc.USERNAME, "--env", "BUSYSTACK_FEDERATED_USERNAME=" + oidc.INTERNAL_USERNAME,
                     "--env", "BUSYSTACK_UPSTREAM_PASSWORD_FILE=/fixture/upstream-password"]
-            browser_command += ["--env", "BUSYSTACK_SYNC_DEPTH_INPUT=" + ("explicit false strict override" if args.strict_sync_depth else "setting absent; Compose/application default"), "--env", "BUSYSTACK_SYNC_DEPTH_EXPECTED=" + ("false" if args.strict_sync_depth else "true")]
+            browser_command += ["--env", "BUSYSTACK_SYNC_DEPTH_INPUT=" + ("strict installation defaults" if args.strict_sync_depth else "explicit true client compatibility"), "--env", "BUSYSTACK_SYNC_DEPTH_EXPECTED=" + ("false" if args.strict_sync_depth else "true")]
             if args.workload:
                 browser_command += ["--env", "BUSYSTACK_BROWSER_CAPACITY=true"]
             if args.groups:

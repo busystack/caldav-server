@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import java.net.URI;
 import java.util.List;
 import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.protocol.DavException;
 import org.junit.jupiter.api.Test;
 
 class DavPathsTest {

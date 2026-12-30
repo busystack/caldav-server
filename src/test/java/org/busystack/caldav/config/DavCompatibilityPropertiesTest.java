@@ -10,16 +10,16 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 
 class DavCompatibilityPropertiesTest {
   @Test
-  void omittedConfigurationEnablesNarrowDepthOneAccommodation() {
-    assertThat(bind(Map.of()).allowSyncDepthOne()).isTrue();
-    assertThat(bind(Map.of()).repairLocalObservanceUntil()).isTrue();
+  void omittedConfigurationUsesStrictInputRules() {
+    assertThat(bind(Map.of()).allowSyncDepthOne()).isFalse();
+    assertThat(bind(Map.of()).repairLocalObservanceUntil()).isFalse();
   }
 
   @Test
-  void observanceRepairCanBeDisabledIndependently() {
-    var configured = bind(Map.of("busystack.dav.repair-local-observance-until", "false"));
-    assertThat(configured.repairLocalObservanceUntil()).isFalse();
-    assertThat(configured.allowSyncDepthOne()).isTrue();
+  void observanceRepairCanBeEnabledIndependently() {
+    var configured = bind(Map.of("busystack.dav.repair-local-observance-until", "true"));
+    assertThat(configured.repairLocalObservanceUntil()).isTrue();
+    assertThat(configured.allowSyncDepthOne()).isFalse();
   }
 
   @Test

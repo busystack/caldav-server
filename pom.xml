@@ -10,7 +10,20 @@
   <developers><developer><name>BusyStack contributors</name></developer></developers>
   <scm><connection>scm:git:https://github.com/busystack/caldav-server.git</connection><developerConnection>scm:git:ssh://git@github.com/busystack/caldav-server.git</developerConnection><url>https://github.com/busystack/caldav-server</url></scm>
   <properties><java.version>25</java.version><project.build.outputTimestamp>2026-10-27T00:00:00Z</project.build.outputTimestamp></properties>
+  <profiles>
+    <profile>
+      <id>isolated-staging</id>
+      <activation><property><name>env.BUSYSTACK_DAV_STAGE</name></property></activation>
+      <repositories>
+        <repository><id>busystack-stage</id><url>file://${env.BUSYSTACK_DAV_STAGE}</url>
+          <releases><checksumPolicy>fail</checksumPolicy></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
   <dependencies>
+    <dependency><groupId>org.busystack</groupId><artifactId>dav-server-common</artifactId><version>0.1.0</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-session-jdbc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-thymeleaf</artifactId></dependency>

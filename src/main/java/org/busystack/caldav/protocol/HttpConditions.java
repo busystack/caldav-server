@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import org.busystack.caldav.storage.WriteCondition;
+import org.busystack.dav.http.HttpDateValues;
+import org.busystack.dav.protocol.DavException;
 
 /** RFC 9110 validators; mutation conditions are evaluated again under the storage lock. */
 final class HttpConditions {

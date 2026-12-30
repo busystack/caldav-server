@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import javax.xml.namespace.QName;
+import org.busystack.dav.protocol.DavException;
 
 /** The supported, effective and writable views of the application's coarse DAV privilege model. */
 final class DavPrivileges {

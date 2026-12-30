@@ -21,8 +21,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
       "busystack.public-base-url=https://localhost",
-      "busystack.issuer=https://localhost",
-      "busystack.dav.repair-local-observance-until=false"
+      "busystack.issuer=https://localhost"
     })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Testcontainers
@@ -50,7 +49,7 @@ class ObservanceUntilStrictIT {
   @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
   @Test
-  void explicitDisableRetainsOriginalRejectionAndAtomicStateOverHttps() throws Exception {
+  void strictDefaultsRejectNonzeroDepthAndInvalidObservancesOverHttps() throws Exception {
     UUID owner =
         accounts.provision("strict-repair", "Strict repair", "a disposable strict password", false);
     UUID collection = calendars.createCollection(owner, "Strict", "VEVENT");
@@ -66,6 +65,20 @@ class ObservanceUntilStrictIT {
             .sslContext(org.busystack.caldav.testing.TestTls.instance().context())
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
+    var uriBase = URI.create("https://localhost:" + port + "/dav/calendars/" + owner + "/");
+    var report =
+        "<D:sync-collection xmlns:D='DAV:'><D:sync-token/><D:sync-level>1</D:sync-level>"
+            + "<D:prop><D:getetag/></D:prop></D:sync-collection>";
+    for (String depth : List.of("0", "1")) {
+      var request =
+          HttpRequest.newBuilder(uriBase.resolve(collection + "/"))
+              .header("Authorization", authorization)
+              .header("Depth", depth)
+              .method("REPORT", HttpRequest.BodyPublishers.ofString(report))
+              .build();
+      assertThat(http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode())
+          .isEqualTo(depth.equals("0") ? 207 : 400);
+    }
     for (String zone : List.of("vancouver", "berlin")) {
       byte[] original;
       try (var input =

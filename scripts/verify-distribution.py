@@ -30,7 +30,8 @@ def inspect_jar(path, version=None):
             assert jar.read('META-INF/' + name) == (ROOT / name).read_bytes(), 'JAR missing/different ' + name
         assert jar.read('META-INF/licenses/ical4j-parser-BSD-3-Clause.txt') == (ROOT / 'src/main/resources/META-INF/licenses/ical4j-parser-BSD-3-Clause.txt').read_bytes()
         assert b'Spring' in jar.read('META-INF/licenses/spring-derived-schemas.txt')
-        assert b'allow-sync-depth-one: true' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR default differs from approved interoperability default'
+        assert b'allow-sync-depth-one: false' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR default differs from strict synchronization default'
+        assert b'repair-local-observance-until: false' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR must reject invalid local observance boundaries by default'
         for name in ('asm-9.7.1-copyright-and-license.txt','logback-LICENSE.txt','EPL-2.0.txt','LGPL-2.1.txt'):
             assert jar.read('META-INF/licenses/'+name)==(ROOT/'licenses'/name).read_bytes()
         bom = json.loads(jar.read('META-INF/sbom/application.cdx.json'))
