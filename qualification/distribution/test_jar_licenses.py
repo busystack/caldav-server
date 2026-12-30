@@ -17,9 +17,9 @@ class JarLicenseContractTest(unittest.TestCase):
         self.directory=tempfile.TemporaryDirectory(prefix='busystack-license-jar-test-')
         self.addCleanup(self.directory.cleanup)
 
-    def jar(self, project_license, dependency_license='Broadcom Foundation License', project_version=inspection.versions.resolve(ROOT), manifest_version=inspection.versions.resolve(ROOT), maven_version=inspection.versions.resolve(ROOT)):
+    def jar(self, project_license, dependency_license='Apache-2.0', project_version=inspection.versions.resolve(ROOT), manifest_version=inspection.versions.resolve(ROOT), maven_version=inspection.versions.resolve(ROOT)):
         path=Path(self.directory.name)/'application.jar'
-        session=[{'group':'org.springframework.session','name':module,'version':'4.1.1','licenses':[{'license':{'name':dependency_license}}]} for module in ('spring-session-core','spring-session-jdbc')]
+        session=[{'group':'org.springframework.session','name':module,'version':'4.1.2','licenses':[{'license':{'id':dependency_license}}]} for module in ('spring-session-core','spring-session-jdbc')]
         bom={'metadata':{'component':{'version':project_version,'licenses':[{'license':project_license}]}},'components':session}
         with zipfile.ZipFile(path,'w') as jar:
             jar.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\nImplementation-Version: '+manifest_version+'\r\n\r\n')
@@ -34,7 +34,7 @@ class JarLicenseContractTest(unittest.TestCase):
             for component in session:
                 nested=io.BytesIO()
                 with zipfile.ZipFile(nested,'w') as dependency:dependency.writestr('META-INF/LICENSE.txt',(ROOT/'LICENSE').read_bytes())
-                jar.writestr('BOOT-INF/lib/'+component['name']+'-4.1.1.jar',nested.getvalue())
+                jar.writestr('BOOT-INF/lib/'+component['name']+'-4.1.2.jar',nested.getvalue())
         return path
 
     def test_canonical_spdx_only_project_license_is_accepted(self):
@@ -54,9 +54,9 @@ class JarLicenseContractTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'Project SBOM license'):
             inspection.inspect_jar(self.jar({'id':'Apache-2.0','url':'https://invalid.example/license'}))
 
-    def test_original_dependency_metadata_cannot_be_overwritten_by_project_license(self):
+    def test_session_dependency_metadata_must_match_the_published_coordinates(self):
         with self.assertRaisesRegex(AssertionError,'Original upstream POM'):
-            inspection.inspect_jar(self.jar({'id':'Apache-2.0'},'Apache-2.0'))
+            inspection.inspect_jar(self.jar({'id':'Apache-2.0'},'NOASSERTION'))
 
     def test_snapshot_manifest_is_rejected(self):
         with self.assertRaisesRegex(AssertionError,'JAR implementation version'):

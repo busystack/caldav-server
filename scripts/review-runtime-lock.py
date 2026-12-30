@@ -41,8 +41,13 @@ with zipfile.ZipFile(next((root / 'target').glob('caldav-server-*.jar'))) as jar
             assert old['artifacts'][name]['sha256'] == candidate
             continue
         matches = list(cache.rglob(name))
-        assert len(matches) == 1, name
-        url = central + matches[0].relative_to(cache).as_posix()
+        if name.startswith('spring-boot-jarmode-tools-'):
+            # Included as a resource of the Boot repackager rather than a project dependency.
+            release = name.removeprefix('spring-boot-jarmode-tools-').removesuffix('.jar')
+            url = central + f'org/springframework/boot/spring-boot-jarmode-tools/{release}/{name}'
+        else:
+            assert len(matches) == 1, name
+            url = central + matches[0].relative_to(cache).as_posix()
         actual = digest(download(url))
         assert candidate == actual, name
         info = {'sha256': actual, 'url': url}
