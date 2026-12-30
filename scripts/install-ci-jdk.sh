@@ -51,3 +51,14 @@ PY
 
 printf 'JAVA_HOME=%s\n' "$jdk_directory" >> "$GITHUB_ENV"
 printf '%s\n' "$jdk_directory/bin" >> "$GITHUB_PATH"
+
+# Only retry distribution bootstrap, before any package, test or promotion command.
+# The wrapper always validates the repository's pinned ZIP checksum.
+for delay in 0 10 30; do
+  sleep "$delay"
+  if JAVA_HOME="$jdk_directory" PATH="$jdk_directory/bin:$PATH" ./mvnw --version; then
+    exit 0
+  fi
+done
+echo "Could not bootstrap the pinned Maven distribution" >&2
+exit 1
