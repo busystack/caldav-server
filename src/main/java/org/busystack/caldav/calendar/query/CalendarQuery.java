@@ -14,6 +14,10 @@ import org.busystack.caldav.calendar.recurrence.*;
  * One instance per REPORT: cumulative work budget covers all resources evaluated by that report.
  */
 public final class CalendarQuery {
+  private static final Set<String> TEMPORAL_PROPERTIES =
+      Set.of(ACKNOWLEDGED, COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED,
+          RECURRENCE_ID, TRIGGER);
+
   private final QueryLimits limits;
   private final WorkBudget budget;
   private final RecurrenceExpander recurrence;
@@ -150,8 +154,6 @@ public final class CalendarQuery {
       ZoneId zone) {
     budget.charge(1);
     if (filter.timeRange() != null) {
-      if (!Set.of(COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED)
-          .contains(property.getName())) throw unsupported();
       var temporal =
           occurrence == null
               ? (property instanceof DateProperty<?> d ? d.getDate() : null)
@@ -248,8 +250,7 @@ public final class CalendarQuery {
               .contains(current.name())) throw unsupported();
       for (var p : current.properties()) {
         if (p.timeRange() != null
-            && !Set.of(COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED)
-                .contains(p.name()))
+            && !TEMPORAL_PROPERTIES.contains(p.name()))
           throw QueryException.invalid(
               "A property time-range requires a DATE or DATE-TIME property");
         count += 1 + p.parameters().size();

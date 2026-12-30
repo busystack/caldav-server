@@ -308,9 +308,10 @@ final class DavController {
     int limit = calendarPut ? Math.min(MAX_REQUEST, CalendarContent.MAX_BYTES) : MAX_REQUEST;
     QName condition =
         calendarPut && limit == CalendarContent.MAX_BYTES ? c("max-resource-size") : null;
-    if (request.getContentLengthLong() > limit) throw new DavException(413, condition);
+    int status = condition == null ? 413 : 403;
+    if (request.getContentLengthLong() > limit) throw new DavException(status, condition);
     byte[] bytes = request.getInputStream().readNBytes(limit + 1);
-    if (bytes.length > limit) throw new DavException(413, condition);
+    if (bytes.length > limit) throw new DavException(status, condition);
     return bytes;
   }
 
@@ -381,7 +382,7 @@ final class DavController {
       UUID actor, List<String> parts, HttpServletRequest request, byte[] body) {
     if (parts.size() < 4 || request.getRequestURI().endsWith("/"))
       throw new DavException(409, null);
-    checkCalendarMediaType(request.getContentType());
+    checkCalendarMediaType(request.getContentType(), body);
     DavNode parent = calendarObjectParent(actor, parts);
     DavStore.PutResult result;
     try {
@@ -405,17 +406,22 @@ final class DavController {
     return response.body(new byte[0]);
   }
 
-  private static void checkCalendarMediaType(String header) {
+  private static void checkCalendarMediaType(String header, byte[] body) {
     if (header == null) return;
     QName failure = c("supported-calendar-data");
     try {
       var type = org.springframework.http.MediaType.parseMediaType(header);
       var version = type.getParameter("version");
+      var charset = type.getCharset();
       if (!type.getType().equalsIgnoreCase("text")
           || !type.getSubtype().equalsIgnoreCase("calendar")
-          || type.getCharset() != null && !type.getCharset().equals(StandardCharsets.UTF_8)
+          || charset != null
+              && !Set.of(StandardCharsets.UTF_8, StandardCharsets.US_ASCII).contains(charset)
           || version != null && !Set.of("2.0", "\"2.0\"").contains(version))
         throw new DavException(403, failure);
+      if (StandardCharsets.US_ASCII.equals(charset))
+        for (byte octet : body)
+          if (octet < 0) throw new DavException(403, c("valid-calendar-data"));
     } catch (IllegalArgumentException invalidMediaType) {
       throw new DavException(403, failure);
     }
@@ -670,8 +676,10 @@ final class DavController {
     for (Element ace : aces) {
       if (child(ace, DAV, "deny") != null) throw new DavException(403, d("grant-only"));
       if (child(ace, DAV, "invert") != null) throw new DavException(403, d("no-invert"));
-      if (child(ace, DAV, "protected") != null || child(ace, DAV, "inherited") != null)
+      if (child(ace, DAV, "protected") != null)
         throw new DavException(403, d("no-protected-ace-conflict"));
+      if (child(ace, DAV, "inherited") != null)
+        throw new DavException(403, d("no-inherited-ace-conflict"));
       Element principal = required(ace, DAV, "principal");
       var principalForms =
           children(
@@ -686,10 +694,7 @@ final class DavController {
       if (principalForms.size() != 1) throw new DavException(400, null);
       Element href = child(principal, DAV, "href");
       if (href == null) throw new DavException(403, d("allowed-principal"));
-      List<String> who = paths.parse(scalarText(href));
-      if (who.size() != 2 || !who.getFirst().equals("principals"))
-        throw new DavException(403, d("recognized-principal"));
-      UUID id = DavResources.uuid(who.get(1));
+      UUID id = aclPrincipal(href);
       if (!store.recognizedPrincipal(id)) throw new DavException(403, d("recognized-principal"));
       if (id.equals(node.entry().collection().owner()))
         throw new DavException(403, d("no-protected-ace-conflict"));
@@ -715,6 +720,17 @@ final class DavController {
     }
     store.replaceAcl(actor, node.collectionId(), members);
     return ResponseEntity.ok().body(new byte[0]);
+  }
+
+  private UUID aclPrincipal(Element href) {
+    try {
+      var segments = paths.parse(scalarText(href));
+      if (segments.size() == 2 && segments.getFirst().equals("principals"))
+        return DavResources.uuid(segments.get(1));
+    } catch (DavException invalidUri) {
+      if (invalidUri.status() >= 500) throw invalidUri;
+    }
+    throw new DavException(403, d("recognized-principal"));
   }
 
   private ResponseEntity<byte[]> report(

@@ -3496,6 +3496,10 @@ class DavHttpIT {
             "0");
     assertThat(xml(all).getElementsByTagNameNS(DavXml.DAV, "acl").getLength()).isZero();
     assertThat(xml(all).getElementsByTagNameNS(DavXml.DAV, "sync-token").getLength()).isZero();
+    assertThat(xml(all).getElementsByTagNameNS(DavXml.CAL, "supported-collation-set").getLength())
+        .isZero();
+    assertThat(xml(names).getElementsByTagNameNS(DavXml.CAL, "supported-collation-set").getLength())
+        .isOne();
     var data =
         send("PROPFIND", calendar + "one.ics", propRequest("<C:calendar-data/>"), "Depth", "0");
     assertThat(propertyStatus(data, DavXml.CAL, "calendar-data")).isEqualTo(404);
@@ -3751,6 +3755,15 @@ class DavHttpIT {
                     "text/calendar;version=\"2.0\";charset=UTF-8")
                 .statusCode())
         .isEqualTo(201);
+    assertThat(
+            send("PUT", resource, body, "Content-Type", "text/calendar;charset=US-ASCII")
+                .statusCode())
+        .isEqualTo(204);
+    var wrongCharset =
+        send("PUT", resource, body.replace("Original", "Événement"), "Content-Type",
+            "text/calendar;charset=US-ASCII");
+    assertThat(wrongCharset.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(wrongCharset), DavXml.CAL, "valid-calendar-data")).isNotNull();
     for (String type :
         List.of(
             "application/json", "text/calendar;version=1.0", "text/calendar;charset=ISO-8859-1")) {
@@ -3782,6 +3795,38 @@ class DavHttpIT {
     }
     assertThat(send("GET", resource, "").body()).isEqualTo(body);
     assertThat(send("GET", missing, "").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void acknowledgementAndAbsoluteTriggerDateFiltersUseWireCalendarValues() throws Exception {
+    String calendar = create("alarm-date-filter", "VEVENT");
+    String resource = calendar + "absolute.ics";
+    String body = event("alarm-date", "Alarm").replace("END:VEVENT",
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\n"
+            + "TRIGGER;VALUE=DATE-TIME:20261027T093000Z\r\nACKNOWLEDGED:20261027T093100Z\r\n"
+            + "END:VALARM\r\nEND:VEVENT");
+    var admitted = send("PUT", resource, body);
+    assertThat(admitted.statusCode()).isEqualTo(201);
+    String filter =
+        "<C:comp-filter name='VEVENT'><C:comp-filter name='VALARM'>"
+            + "<C:prop-filter name='__PROPERTY__'><C:time-range start='20261027T090000Z'"
+            + " end='20261027T100000Z'/></C:prop-filter></C:comp-filter></C:comp-filter>";
+    for (String property : List.of("ACKNOWLEDGED", "TRIGGER")) {
+      String request = query(filter.replace("__PROPERTY__", property));
+      var match = send("REPORT", calendar, request, "Depth", "1");
+      assertThat(match.statusCode()).isEqualTo(207);
+      assertThat(principalReportHrefs(match))
+          .containsExactly("https://calendar.example/team/dav" + resource);
+      var gap = send("REPORT", calendar, request.replace("T090000Z", "T094000Z"), "Depth", "1");
+      assertThat(gap.statusCode()).isEqualTo(207);
+      assertThat(principalReportHrefs(gap)).isEmpty();
+    }
+    var invalid = send("PUT", resource, body.replace("ACKNOWLEDGED:20261027T093100Z",
+        "ACKNOWLEDGED:20261027T093100"));
+    assertThat(invalid.statusCode()).isEqualTo(403);
+    assertThat(send("GET", resource, "").body()).isEqualTo(body);
+    assertThat(send("GET", resource, "").headers().firstValue("ETag"))
+        .isEqualTo(admitted.headers().firstValue("ETag"));
   }
 
   @Test
@@ -3957,6 +4002,10 @@ class DavHttpIT {
     assertThat(count.statusCode()).isEqualTo(403);
     assertThat(xml(count).getElementsByTagNameNS(DavXml.DAV, "limited-number-of-aces").getLength())
         .isEqualTo(1);
+    var invalidPrincipal =
+        send("ACL", calendar, aclBody(read.replace(bob.toString(), "not-a-principal-id")));
+    assertThat(invalidPrincipal.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(invalidPrincipal), DavXml.DAV, "recognized-principal")).isNotNull();
     var duplicate = send("ACL", calendar, aclBody(read.repeat(2)));
     assertThat(duplicate.statusCode()).isEqualTo(403);
     assertThat(xml(duplicate).getElementsByTagNameNS(DavXml.DAV, "no-ace-conflict").getLength())
@@ -4218,7 +4267,7 @@ class DavHttpIT {
               "x".repeat(org.busystack.caldav.calendar.CalendarContent.MAX_BYTES + 1),
               "Content-Type",
               "text/calendar");
-      assertThat(response.statusCode()).isEqualTo(413);
+      assertThat(response.statusCode()).isEqualTo(403);
       assertThat(xml(response).getElementsByTagNameNS(DavXml.CAL, "max-resource-size").getLength())
           .isEqualTo(1);
     }

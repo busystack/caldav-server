@@ -15,6 +15,9 @@ public class DiscoveryController {
 
   @RequestMapping("/.well-known/caldav")
   ResponseEntity<Void> discover() {
-    return ResponseEntity.status(308).location(java.net.URI.create(deployment.davRoot())).build();
+    return ResponseEntity.status(308)
+        .header("Cache-Control", "no-cache")
+        .location(java.net.URI.create(deployment.davRoot()))
+        .build();
   }
 }

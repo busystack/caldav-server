@@ -16,6 +16,7 @@ public final class StrictContentHandler extends DefaultContentHandler
   private final Map<String, String> currentParameters = new HashMap<>();
   private static final Set<String> DATE_PROPERTIES =
       Set.of(
+          Property.ACKNOWLEDGED,
           Property.DTSTART,
           Property.DTEND,
           Property.DUE,
@@ -27,7 +28,12 @@ public final class StrictContentHandler extends DefaultContentHandler
           Property.RDATE,
           Property.EXDATE);
   private static final Set<String> UTC_PROPERTIES =
-      Set.of(Property.DTSTAMP, Property.CREATED, Property.LAST_MODIFIED, Property.COMPLETED);
+      Set.of(
+          Property.ACKNOWLEDGED,
+          Property.DTSTAMP,
+          Property.CREATED,
+          Property.LAST_MODIFIED,
+          Property.COMPLETED);
   private static final Set<String> SINGLE =
       Set.of(
           "ALTREP",

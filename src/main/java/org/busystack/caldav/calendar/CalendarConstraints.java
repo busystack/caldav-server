@@ -109,6 +109,10 @@ public final class CalendarConstraints {
                 "SENT-BY",
                 "CN",
                 "DIR")) if (property.getParameter(parameter).isPresent()) invalid();
+      if (Property.ACKNOWLEDGED.equals(name)
+          && (!component.getName().equals(Component.VALARM)
+              || !(property instanceof DateProperty<?> date)
+              || !utc(date.getDate()))) invalid();
       if (Property.COMPLETED.equals(name) && !task) invalid();
       if (Property.PERCENT_COMPLETE.equals(name)
           && !task
@@ -190,7 +194,8 @@ public final class CalendarConstraints {
 
   private static void alarm(Component alarm, Component parent, Map<Property, String> lexical) {
     if (alarm.getProperties(Property.ACTION).size() != 1
-        || alarm.getProperties(Property.TRIGGER).size() != 1) invalid();
+        || alarm.getProperties(Property.TRIGGER).size() != 1
+        || alarm.getProperties(Property.ACKNOWLEDGED).size() > 1) invalid();
     String action = alarm.getRequiredProperty(Property.ACTION).getValue().toUpperCase(Locale.ROOT);
     if (!action.matches("[A-Z0-9-]+")) invalid();
     if (action.equals("DISPLAY") || action.equals("EMAIL"))

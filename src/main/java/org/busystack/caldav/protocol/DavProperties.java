@@ -126,6 +126,13 @@ final class DavProperties {
         names.removeAll(
             Set.of(
                 c("supported-task-mode-set"),
+                c("supported-collation-set"),
+                c("supported-calendar-component-set"),
+                c("supported-calendar-data"),
+                c("calendar-timezone"),
+                c("calendar-home-set"),
+                c("max-resource-size"),
+                d("supported-report-set"),
                 d("acl"),
                 d("sync-token"),
                 d("owner"),
@@ -135,6 +142,7 @@ final class DavProperties {
                 d("acl-restrictions"),
                 d("inherited-acl-set")));
       names.addAll(requested.names() ? deadNames(actor, node) : dead.keySet());
+      if (requested.all()) names.remove(c("calendar-timezone"));
     }
     names.addAll(requested.properties().keySet());
     Map<Integer, List<Element>> statuses = new LinkedHashMap<>();
