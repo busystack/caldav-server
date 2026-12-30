@@ -7,7 +7,7 @@ import secrets
 import socket
 
 
-IMAGE = "busystack-keycloak-browser:26.8.1"
+IMAGE = "busystack-keycloak-browser:26.8.4"
 REALM = "browser-qualification"
 USERNAME = "realm-browser"
 INTERNAL_USERNAME = "federated-browser"

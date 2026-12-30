@@ -1,5 +1,5 @@
 # Use python3 scripts/build-image.py to supply the verified Maven artifact.
-FROM eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:d1b500f1a2a8e2cb1b0fa84e21c4a52963050cbd46b8a53fcb6a8eec0f57675f AS runtime
+FROM eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:0b7981c0306dc94e3ecb33daa687a2c0f6f9b8f47b099c0b5f808e2cd84ebbd2 AS runtime
 ARG APPLICATION_VERSION
 ARG SOURCE_REVISION
 WORKDIR /opt/busystack

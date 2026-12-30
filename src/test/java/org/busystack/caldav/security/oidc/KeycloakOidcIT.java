@@ -91,7 +91,7 @@ class KeycloakOidcIT {
   @Container
   static final GenericContainer<?> KEYCLOAK =
       new GenericContainer<>(
-              new ImageFromDockerfile("busystack-keycloak-test:26.8.1", false)
+              new ImageFromDockerfile("busystack-keycloak-test:26.8.4", false)
                   .withDockerfile(java.nio.file.Path.of("qualification/keycloak/Dockerfile")))
           .withExposedPorts(8443)
           .withCreateContainerCmdModifier(

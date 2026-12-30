@@ -20,7 +20,7 @@ The checks cover password-only mutation denial; actual passkey enrollment/assert
 For the optional upstream profile:
 
 ```sh
-docker build --tag busystack-keycloak-browser:26.8.1 qualification/keycloak
+docker build --tag busystack-keycloak-browser:26.8.4 qualification/keycloak
 python3 qualification/passkeys/run.py --application-image "busystack-caldav:$(python3 scripts/release_version.py)" --oidc
 ```
 

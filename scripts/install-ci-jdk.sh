@@ -5,7 +5,7 @@ set -euo pipefail
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by the GitHub runner}"
 : "${GITHUB_ENV:?GITHUB_ENV must be set by the GitHub runner}"
 : "${GITHUB_PATH:?GITHUB_PATH must be set by the GitHub runner}"
-jdk_image='eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:d1b500f1a2a8e2cb1b0fa84e21c4a52963050cbd46b8a53fcb6a8eec0f57675f'
+jdk_image='eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:0b7981c0306dc94e3ecb33daa687a2c0f6f9b8f47b099c0b5f808e2cd84ebbd2'
 jdk_directory=$(mktemp -d "${RUNNER_TEMP}/busystack-jdk.XXXXXXXX")
 jdk_container=''
 cleanup() {

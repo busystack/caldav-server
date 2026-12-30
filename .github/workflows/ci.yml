@@ -18,15 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  maintenance-inputs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Resolve published Boot 4.1 maintenance releases and external image manifests
-        run: |
-          curl -fsSL https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/maven-metadata.xml | grep -E '<version>4\.1\.[0-9]+</version>'
-          docker buildx imagetools inspect eclipse-temurin:25.0.5.1_2-jdk-resolute
-          docker buildx imagetools inspect quay.io/keycloak/keycloak:26.8.4
   release-tools:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -107,7 +98,7 @@ jobs:
       - name: Verify HTTPS reverse proxy with preserved servlet path
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --proxy --groups | tee target/proxy-qualification.txt
       - name: Build disposable real Keycloak browser fixture
-        run: docker build --tag busystack-keycloak-browser:26.8.1 qualification/keycloak
+        run: docker build --tag busystack-keycloak-browser:26.8.4 qualification/keycloak
       - name: Verify cross-site organization login and local passkey MFA
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --oidc --groups | tee target/oidc-browser-qualification.txt
       - name: Verify HTTPS local account recovery after restoring an older database
@@ -182,6 +173,9 @@ jobs:
           PY
       - name: Check runtime dependencies against current OSV advisories
         run: python3 scripts/check-advisories.py
+      - name: Compare the packaged dependencies with new downloads from Maven Central
+        if: always() && hashFiles('target/*.jar') != ''
+        run: python3 scripts/review-runtime-lock.py
       - name: Additional NVD audit when feed credential is configured
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
