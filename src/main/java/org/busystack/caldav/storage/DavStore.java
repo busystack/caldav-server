@@ -712,7 +712,7 @@ public class DavStore {
       throw new StoreException(StoreException.Kind.PRECONDITION);
     if (destination != null && !destination.uid().equals(source.uid()))
       throw new StoreException(StoreException.Kind.UID_CONFLICT);
-    CalendarContent.parse(
+    CalendarContent.forStorage(
         source.content(), calendars.collection(actor, destinationCollection).component());
     var duplicate =
         jdbc.queryForList(
@@ -861,7 +861,7 @@ public class DavStore {
                   DavNamespace.resource(target, rs.getString(1));
                   // Previously accepted invalid content remains retrievable, but cannot be
                   // admitted at another URI by bypassing the current write-time constraints.
-                  org.busystack.caldav.calendar.CalendarContent.parse(rs.getBytes(2), component);
+                  CalendarContent.forStorage(rs.getBytes(2), component);
                 });
       }
     }
@@ -1087,6 +1087,7 @@ public class DavStore {
           "calendar-user-address-set",
           "supported-calendar-component-set",
           "supported-calendar-data",
+          "supported-task-mode-set",
           "max-resource-size",
           "min-date-time",
           "max-date-time",

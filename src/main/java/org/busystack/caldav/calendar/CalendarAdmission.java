@@ -33,6 +33,8 @@ public final class CalendarAdmission {
             ? ObservanceUntilRepair.apply(content)
             : new ObservanceUntilRepair.Result(content, 0);
     return new Result(
-        adapted.content(), CalendarContent.parse(adapted.content(), component), adapted.rules());
+        adapted.content(),
+        CalendarContent.forStorage(adapted.content(), component),
+        adapted.rules());
   }
 }

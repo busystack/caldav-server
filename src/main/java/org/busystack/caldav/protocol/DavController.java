@@ -215,6 +215,7 @@ final class DavController {
                 case INVALID_DATA -> "valid-calendar-data";
                 case INVALID_OBJECT -> "valid-calendar-object-resource";
                 case UNSUPPORTED_COMPONENT -> "supported-calendar-component";
+                case UNSUPPORTED_TASK_MODE -> "supported-task-mode";
                 case UNSUPPORTED_RSCALE -> "supported-rscale";
               }));
     } catch (org.springframework.dao.QueryTimeoutException

@@ -63,6 +63,17 @@ public final class CalendarContent {
     return component != null && COLLECTION_COMPONENTS.contains(component);
   }
 
+  /** Apply task-mode negotiation only to new writes, including server-side copies. */
+  public static Parsed forStorage(byte[] bytes, String supportedComponent) {
+    var parsed = parse(bytes, supportedComponent);
+    for (var task : parsed.calendar().getComponents(Component.VTODO))
+      for (var property : task.getProperties("TASK-MODE"))
+        if (!"CLIENT".equalsIgnoreCase(property.getValue()))
+          throw new CalendarValidationException(
+              CalendarValidationException.Reason.UNSUPPORTED_TASK_MODE);
+    return parsed;
+  }
+
   public static Parsed parse(byte[] bytes, String supportedComponent) {
     if (bytes.length == 0 || bytes.length > MAX_BYTES)
       throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);

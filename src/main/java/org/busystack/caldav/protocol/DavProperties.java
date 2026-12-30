@@ -123,6 +123,7 @@ final class DavProperties {
       if (requested.all())
         names.removeAll(
             Set.of(
+                c("supported-task-mode-set"),
                 d("acl"),
                 d("sync-token"),
                 d("owner"),
@@ -184,10 +185,17 @@ final class DavProperties {
     return response;
   }
 
+  private static boolean taskModes(DavNode node) {
+    return node.kind() == DavNode.Kind.HOME
+        || node.kind() == DavNode.Kind.CALENDAR
+            && "VTODO".equals(node.entry().collection().component());
+  }
+
   private Set<QName> definedNames(UUID actor, DavNode node) {
     Set<QName> names = new LinkedHashSet<>();
     for (String local : COMMON) names.add(d(local));
     if (owner(actor, node).equals(actor)) names.add(d("acl"));
+    if (taskModes(node)) names.add(c("supported-task-mode-set"));
     if (DavPrivileges.calendarReports(node.kind())) names.add(c("supported-collation-set"));
     if (node.kind() == DavNode.Kind.RESOURCE) {
       names.add(d("getetag"));
@@ -417,6 +425,11 @@ final class DavProperties {
         return text(parent, property, content);
       }
     }
+    if (property.equals(c("supported-task-mode-set")) && taskModes(node)) {
+      Element value = add(parent, property);
+      text(value, c("supported-task-mode"), "CLIENT");
+      return value;
+    }
     if (node.kind() == DavNode.Kind.CALENDAR) {
       if (property.equals(d("sync-token")))
         return text(parent, property, calendars.currentSyncToken(actor, node.collectionId()));
@@ -559,6 +572,7 @@ final class DavProperties {
                 "calendar-data",
                 "calendar-home-set",
                 "supported-calendar-component-set",
+                "supported-task-mode-set",
                 "supported-calendar-data",
                 "max-resource-size",
                 "supported-collation-set")

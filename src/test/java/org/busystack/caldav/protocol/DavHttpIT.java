@@ -153,6 +153,52 @@ class DavHttpIT {
   }
 
   @Test
+  void taskModeDiscoveryProtectionAndAtomicRejection() throws Exception {
+    String tasks = create("task-modes", "VTODO");
+    String member = tasks + "mode.ics";
+    String ns = "urn:ietf:params:xml:ns:caldav";
+    String declaration = " xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'>";
+    String select = "<D:prop><C:supported-task-mode-set/></D:prop>";
+    for (String target : List.of(home, tasks)) {
+      String body = "<D:propfind" + declaration + select + "</D:propfind>";
+      var modes = send("PROPFIND", target, body, "Depth", "0");
+      assertThat(modes.statusCode()).isEqualTo(207);
+      assertThat(text(modes, ns, "supported-task-mode")).isEqualTo("CLIENT");
+      assertThat(xml(modes).getElementsByTagNameNS(ns, "supported-task-mode").getLength()).isOne();
+      var all = send("PROPFIND", target, "", "Depth", "0");
+      assertThat(all.statusCode()).isEqualTo(207);
+      assertThat(all.body()).doesNotContain("supported-task-mode");
+    }
+    String patch =
+        "<D:propertyupdate"
+            + declaration
+            + "<D:remove>"
+            + select
+            + "</D:remove></D:propertyupdate>";
+    var denied = send("PROPPATCH", tasks, patch);
+    assertThat(denied.statusCode()).isEqualTo(207);
+    assertThat(denied.body()).contains("403 Forbidden", "cannot-modify-protected-property");
+
+    String task =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Tasks//EN\r\nBEGIN:VTODO\r\n"
+            + "UID:mode\r\nDTSTAMP:20261108T000000Z\r\nTASK-MODE:client\r\n"
+            + "END:VTODO\r\nEND:VCALENDAR\r\n";
+    var created = send("PUT", member, task, "If-None-Match", "*");
+    assertThat(created.statusCode()).isEqualTo(201);
+    String etag = created.headers().firstValue("ETag").orElseThrow();
+    String token = currentCollectionToken(tasks);
+    for (String mode : List.of("SERVER", "AUTOMATIC", "X-OTHER")) {
+      var rejected = send("PUT", member, task.replace("client", mode), "If-Match", etag);
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      assertThat(xml(rejected).getLocalName()).isEqualTo("error");
+      assertThat(xml(rejected).getElementsByTagNameNS(ns, "supported-task-mode").getLength())
+          .isOne();
+      assertThat(currentCollectionToken(tasks)).isEqualTo(token);
+      assertThat(send("GET", member, "", "If-Match", etag).body()).isEqualTo(task);
+    }
+  }
+
+  @Test
   void rfc10051TasksRoundTripThroughReportsSyncAndConditionalWrites() throws Exception {
     for (String status : List.of("PENDING", "FAILED", "NEEDS-ACTION")) {
       String collection = create("current-" + status.toLowerCase(), "VTODO");

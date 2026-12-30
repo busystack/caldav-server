@@ -102,3 +102,17 @@ manifest records source, CI attempt, image/JAR identities and deployment checks.
 These results are not certification or claims about untested clients/platforms.
 Third-party licenses remain independent; [operating limits](performance.md) do not
 constitute capacity or high-availability guarantees.
+
+## Task mode negotiation
+
+[RFC 10051 §§13–13.1](https://www.rfc-editor.org/rfc/rfc10051.html#section-13)
+applies to task submissions. `DavProperties` advertises only `CLIENT` on calendar
+homes and task collections. Request `CALDAV:supported-task-mode-set` explicitly.
+The property is protected and omitted from allprop. No task automation runs.
+
+`CalendarContent.forStorage` checks every task, including detached occurrences,
+on admission and server-side copies. An absent mode is valid. An unsupported
+mode yields 403 with `CALDAV:supported-task-mode`. Retrieval continues to use
+the original bytes and query parsing does not enforce the submission policy.
+`DavHttpIT.taskModeDiscoveryProtectionAndAtomicRejection` exercises discovery,
+protection, conditional replacement and unchanged sync and entity validators.
