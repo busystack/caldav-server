@@ -7,23 +7,23 @@ The versions below describe the maintained build and runtime inputs. Maven's app
 | Eclipse Temurin OpenJDK | 25.0.5.1+2, Java 25 LTS | [Adoptium release](https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2), [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html): GPL-2.0 with Classpath Exception |
 | Maven | 3.9.12 | [Maven release history](https://maven.apache.org/docs/history.html): Apache-2.0 |
 | Maven Wrapper | 3.3.4 | [Wrapper](https://maven.apache.org/wrapper/): Apache-2.0; distribution and SHA-256 pinned in `.mvn/wrapper/maven-wrapper.properties` |
-| Spring Boot | 4.1.2 | [Published parent](https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/4.1.2/), [requirements](https://docs.spring.io/spring-boot/system-requirements.html): Apache-2.0 |
-| Spring Security | 7.1.2 | Managed by [Boot BOM](https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-dependencies/4.1.2/spring-boot-dependencies-4.1.2.pom): Apache-2.0 |
-| Spring Session JDBC/core | 4.1.1 | Boot BOM; Apache-2.0; upstream confirmed erroneous 4.1.1 POM metadata (resolved in publishing tooling for 4.1.2); [specific artifact evidence](third-party-licenses.md) |
-| Spring Framework | 7.0.10 | Boot BOM: Apache-2.0 |
-| Embedded Tomcat | 11.0.27; Jakarta Servlet 6.1 | Boot BOM: Apache-2.0 |
+| Spring Boot | 4.1.4 | [Published parent](https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/4.1.4/), [requirements](https://docs.spring.io/spring-boot/system-requirements.html): Apache-2.0 |
+| Spring Security | 7.1.4 | Managed by [Boot BOM](https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-dependencies/4.1.4/spring-boot-dependencies-4.1.4.pom): Apache-2.0 |
+| Spring Session JDBC/core | 4.1.2 | Boot BOM, Apache-2.0, [published metadata and prior versions](third-party-licenses.md) |
+| Spring Framework | 7.0.12 | Boot BOM: Apache-2.0 |
+| Embedded Tomcat | 11.0.30; Jakarta Servlet 6.1 | Boot BOM: Apache-2.0 |
 | PostgreSQL server | 18.6 | [Supported releases](https://www.postgresql.org/support/versioning/), [license](https://www.postgresql.org/about/licence/): PostgreSQL License |
-| PostgreSQL JDBC | 42.7.14 | Boot BOM; [license](https://jdbc.postgresql.org/about/license/): BSD-2-Clause |
+| PostgreSQL JDBC | 42.7.15 | Boot BOM; [license](https://jdbc.postgresql.org/about/license/): BSD-2-Clause |
 | Flyway | 12.4.0 | Boot BOM; [Community source](https://github.com/flyway/flyway): Apache-2.0 for the required core and PostgreSQL modules |
 | iCal4j | 4.4.0, official unmodified artifact | [Published artifact](https://repo.maven.apache.org/maven2/org/mnode/ical4j/ical4j/4.4.0/), [source](https://github.com/ical4j/ical4j): BSD-3-Clause |
 | Testcontainers | 2.0.5 | Boot BOM; [source](https://github.com/testcontainers/testcontainers-java): MIT; test scope only |
 | JUnit Jupiter | 6.0.3 | Boot BOM; EPL-2.0; test scope only |
 | Playwright / bundled Chromium | 1.61.1 / 149.0.7827.55 | [Playwright](https://playwright.dev/): Apache-2.0; Chromium contains separately licensed components; test-only browser fixture |
 | Nginx | 1.30.6 stable | [Official download](https://nginx.org/en/download.html), [license](https://nginx.org/LICENSE): BSD-2-Clause; optional test proxy, not an additional default service |
-| Keycloak | 26.8.1 | [Official download](https://www.keycloak.org/downloads): Apache-2.0; optional test fixture only |
+| Keycloak | 26.8.4 | [Official download](https://www.keycloak.org/downloads): Apache-2.0; optional test fixture only |
 | OWASP Dependency-Check Maven | 13.0.0 | [Published artifact](https://repo.maven.apache.org/maven2/org/owasp/dependency-check-maven/13.0.0/), [configuration](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/configuration.html): Apache-2.0; CI tool only |
 
-The Boot dependency-management baseline selects framework versions together. No Spring Framework or Spring Security version is independently overridden. Boot 4.1.2 supports Java 17 through 27 and Servlet 6.1; Java 25 is the application toolchain requirement. Java's LTS classification follows the [Java support roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
+The Boot dependency-management baseline selects framework versions together. No Spring Framework or Spring Security version is independently overridden. Boot 4.1.4 supports Java 17 through 27 and Servlet 6.1; Java 25 is the application toolchain requirement. Java's LTS classification follows the [Java support roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
 
 The former modified iCal4j implementation copies and patch payloads have been removed. Official parser interfaces and application-owned adapters are described in [parser integration](ical4j-parser-patch.md), [timezone integration](ical4j-timezone-patch.md) and [calendar semantics](calendar-semantics.md). Exact official runtime JAR hashes are locked in `qualification/distribution/runtime-artifacts.json`.
 
