@@ -107,6 +107,7 @@ final class DavController {
                   response.addHeader(name, values.get(index));
               }
             });
+    if (method.equals("MKCALENDAR")) response.setHeader("Cache-Control", "no-cache");
     byte[] body = result.getBody();
     if (body != null && !method.equals("HEAD")) response.getOutputStream().write(body);
   }
@@ -124,7 +125,8 @@ final class DavController {
       boolean metadataCondition =
           Set.of("PROPPATCH", "ACL", "MKCALENDAR", "MKCOL").contains(method)
               && (request.getHeader("If-Match") != null
-                  || request.getHeader("If-None-Match") != null);
+                  || request.getHeader("If-None-Match") != null
+                  || request.getHeader("If-Unmodified-Since") != null);
       Supplier<ResponseEntity<byte[]>> handler =
           () -> {
             if (mutating) {
@@ -147,7 +149,10 @@ final class DavController {
                       existing == null || existing.metadata() == null
                           ? null
                           : existing.metadata().etag(),
-                      existing != null);
+                      existing != null,
+                      existing == null || existing.metadata() == null
+                          ? null
+                          : existing.metadata().modifiedAt());
             }
             return switch (method) {
               case "OPTIONS" -> options(actor, parts);
@@ -409,9 +414,11 @@ final class DavController {
     if (node.kind() == DavNode.Kind.RESOURCE)
       calendars.delete(
           actor, node.collectionId(), node.metadata().name(), HttpConditions.write(request, paths));
-    else if (node.kind() == DavNode.Kind.CALENDAR || node.kind() == DavNode.Kind.FOLDER)
+    else if (node.kind() == DavNode.Kind.CALENDAR || node.kind() == DavNode.Kind.FOLDER) {
+      if (depth(request, 20) != 20) throw new DavException(400, null);
       store.deleteBinding(
           actor, node.principal(), node.relativePath(), HttpConditions.write(request, paths));
+    }
     else return methodNotAllowed(actor, parts, null);
     return ResponseEntity.noContent().build();
   }
@@ -560,6 +567,10 @@ final class DavController {
 
   private ResponseEntity<byte[]> transfer(
       UUID actor, List<String> parts, HttpServletRequest request) {
+    for (String field : List.of("Destination", "Overwrite", "Depth")) {
+      if (java.util.Collections.list(request.getHeaders(field)).size() > 1)
+        throw new DavException(400, null);
+    }
     String destination = request.getHeader("Destination");
     if (destination == null) throw new DavException(400, null);
     List<String> target = paths.parse(destination);
@@ -702,7 +713,9 @@ final class DavController {
     var filter = CalendarQueryXml.filter(root);
     FloatingTimezone suppliedTimezone = queryTimezone(root);
     var matcher = new CalendarQuery(QueryLimits.defaults());
+    matcher.validate(filter);
     var requested = DavProperties.requested(root);
+    checkCalendarData(requested);
     var document = document();
     Element multi = add(document, d("multistatus"));
     Map<UUID, FloatingTimezone> timezones = timezoneCache();
@@ -724,6 +737,11 @@ final class DavController {
     return xml(207, document);
   }
 
+  private static void checkCalendarData(DavProperties.Requested requested) {
+    var selector = requested.properties().get(c("calendar-data"));
+    if (selector != null) CalendarQueryXml.selection(selector);
+  }
+
   private static FloatingTimezone queryTimezone(Element root) {
     Element supplied = child(root, CAL, "timezone");
     if (supplied == null) return null;
@@ -741,6 +759,7 @@ final class DavController {
     var document = document();
     Element multi = add(document, d("multistatus"));
     var requested = DavProperties.requested(root);
+    checkCalendarData(requested);
     var hrefs = children(root).stream().filter(value -> is(value, DAV, "href")).toList();
     if (hrefs.isEmpty() || node.kind() == DavNode.Kind.RESOURCE && hrefs.size() != 1)
       throw new DavException(400, null);
@@ -807,6 +826,7 @@ final class DavController {
         throw new DavException(400, null);
       }
     var requested = DavProperties.requested(root);
+    checkCalendarData(requested);
     boolean includeContent = requested.properties().containsKey(c("calendar-data"));
     FloatingTimezone timezone =
         includeContent ? timezone(actor, node, null) : FloatingTimezone.of(ZoneOffset.UTC);

@@ -115,6 +115,8 @@ final class CalendarQueryXml {
         limit = child(node, CAL, "limit-recurrence-set"),
         busy = child(node, CAL, "limit-freebusy-set");
     if (expand != null && limit != null) throw new DavException(400, null);
+    if (component != null && !nameAttribute(component).equals("VCALENDAR"))
+      throw new DavException(400, null);
     return new CalendarDataProjection.Selection(
         component == null ? null : selectionComponent(component),
         expand == null ? null : range(expand),

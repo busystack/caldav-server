@@ -36,10 +36,7 @@ public final class CalendarQuery {
       var temporalRanges = new ArrayList<TimeRange>();
       collectAllRanges(filter, temporalRanges);
       for (var range : temporalRanges) CalendarTemporalCoverage.check(parsed, range, timezone);
-      if (!filter.name().equals("VCALENDAR"))
-        throw QueryException.invalid("The root component filter must target VCALENDAR");
       if (filter.notDefined()) return false;
-      if (filter.timeRange() != null) throw unsupported();
       if (!properties(parsed, parsed.calendar(), null, filter.properties(), timezone.zoneId()))
         return false;
       for (ComponentFilter child : filter.components())
@@ -234,7 +231,10 @@ public final class CalendarQuery {
     return filter.components().stream().anyMatch(this::hasAlarmRange);
   }
 
-  private void validate(ComponentFilter filter) {
+  /** Validate the report even when its target has no matching or readable members. */
+  public void validate(ComponentFilter filter) {
+    if (!filter.name().equals("VCALENDAR"))
+      throw QueryException.invalid("The root component filter must target VCALENDAR");
     record Node(ComponentFilter filter, int depth) {}
     var nodes = new ArrayDeque<Node>();
     nodes.push(new Node(filter, 0));
@@ -242,11 +242,29 @@ public final class CalendarQuery {
     while (!nodes.isEmpty()) {
       var node = nodes.pop();
       if (++count > limits.maximumFilterNodes() || node.depth() > 16) throw QueryException.limit();
-      for (var p : node.filter().properties()) {
+      var current = node.filter();
+      if (current.timeRange() != null
+          && !Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL,
+              Component.VALARM).contains(current.name())) throw unsupported();
+      for (var p : current.properties()) {
+        if (p.timeRange() != null
+            && !Set.of(COMPLETED, CREATED, DTEND, DTSTAMP, DTSTART, DUE, LAST_MODIFIED)
+                .contains(p.name()))
+          throw QueryException.invalid("A property time-range requires a DATE or DATE-TIME property");
         count += 1 + p.parameters().size();
         if (count > limits.maximumFilterNodes()) throw QueryException.limit();
       }
-      for (var c : node.filter().components()) nodes.push(new Node(c, node.depth() + 1));
+      for (var child : current.components()) {
+        var name = child.name();
+        if (name.equals("VCALENDAR")
+            || !current.name().equals("VCALENDAR")
+                && Set.of(Component.VEVENT, Component.VTODO, Component.VJOURNAL,
+                    Component.VFREEBUSY, Component.VTIMEZONE).contains(name)
+            || name.equals(Component.VALARM)
+                && !Set.of(Component.VEVENT, Component.VTODO).contains(current.name()))
+          throw QueryException.invalid("Calendar components cannot be nested in that order");
+        nodes.push(new Node(child, node.depth() + 1));
+      }
     }
   }
 

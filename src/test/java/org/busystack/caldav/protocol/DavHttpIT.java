@@ -3638,6 +3638,59 @@ class DavHttpIT {
   }
 
   @Test
+  void reportPreconditionsApplyEvenToEmptyCollections() throws Exception {
+    String calendar = create("empty-report-preconditions", "VEVENT");
+    String baseline = query("<C:comp-filter name='VEVENT'/>");
+    assertThat(send("REPORT", calendar, baseline, "Depth", "1").statusCode()).isEqualTo(207);
+    var badType =
+        send("REPORT", calendar, baseline.replace("<C:calendar-data/>",
+            "<C:calendar-data content-type='application/json'/>"), "Depth", "1");
+    assertThat(badType.statusCode()).isEqualTo(403);
+    assertThat(xml(badType).getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data")
+        .getLength()).isEqualTo(1);
+    var badNesting = send("REPORT", calendar,
+        query("<C:comp-filter name='VTODO'><C:comp-filter name='VEVENT'/></C:comp-filter>"),
+        "Depth", "1");
+    assertThat(badNesting.statusCode()).isEqualTo(403);
+    assertThat(xml(badNesting).getElementsByTagNameNS(DavXml.CAL, "valid-filter").getLength())
+        .isEqualTo(1);
+    var badProperty = send("REPORT", calendar,
+        query("<C:comp-filter name='VEVENT'><C:prop-filter name='SUMMARY'>"
+            + "<C:time-range start='20261027T000000Z'/></C:prop-filter></C:comp-filter>"),
+        "Depth", "1");
+    assertThat(badProperty.statusCode()).isEqualTo(403);
+    assertThat(xml(badProperty).getElementsByTagNameNS(DavXml.CAL, "valid-filter").getLength())
+        .isEqualTo(1);
+    String multiget = "<C:calendar-multiget xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'>"
+        + "<D:prop><C:calendar-data version='1.0'/></D:prop>"
+        + "<D:href>/team/dav" + calendar + "missing.ics</D:href></C:calendar-multiget>";
+    var badVersion = send("REPORT", calendar, multiget);
+    assertThat(badVersion.statusCode()).isEqualTo(403);
+    assertThat(xml(badVersion).getElementsByTagNameNS(DavXml.CAL, "supported-calendar-data")
+        .getLength()).isEqualTo(1);
+  }
+
+  @Test
+  void mkcalendarAndCollectionDeleteRespectCacheAndDepthRules() throws Exception {
+    String calendar = home + "strict-collection-methods/";
+    var created = send("MKCALENDAR", calendar, "");
+    assertThat(created.statusCode()).isEqualTo(201);
+    assertThat(created.headers().firstValue("Cache-Control")).hasValue("no-cache");
+    var exists = send("MKCALENDAR", calendar, "");
+    assertThat(exists.statusCode()).isEqualTo(405);
+    assertThat(exists.headers().firstValue("Cache-Control")).hasValue("no-cache");
+    String resource = calendar + "item.ics";
+    String body = event("depth-delete", "Item");
+    assertThat(send("PUT", resource, body).statusCode()).isEqualTo(201);
+    for (String depth : List.of("0", "1")) {
+      assertThat(send("DELETE", calendar, "", "Depth", depth).statusCode()).isEqualTo(400);
+      assertThat(send("GET", resource, "").body()).isEqualTo(body);
+    }
+    assertThat(send("DELETE", calendar, "", "Depth", "infinity").statusCode()).isEqualTo(204);
+    assertThat(send("GET", resource, "").statusCode()).isEqualTo(404);
+  }
+
+  @Test
   void nonemptyMkcalendarRequiresRecognizedSetAndPropWithoutCreatingState() throws Exception {
     int index = 0;
     for (String content :
