@@ -443,7 +443,9 @@ class DavHttpIT {
     assertThat(principal.body())
         .contains("Alice &amp; Calendar", "https://calendar.example/team/dav" + home);
     String path = create("tasks", "VTODO");
-    var props = send("PROPFIND", path, "", "Depth", "0");
+    var props =
+        send(
+            "PROPFIND", path, propRequest("<C:supported-calendar-component-set/>"), "Depth", "0");
     assertThat(props.statusCode()).isEqualTo(207);
     assertThat(props.body())
         .contains("VTODO")
@@ -967,16 +969,18 @@ class DavHttpIT {
                         + "</D:propfind>")
                 .statusCode())
         .isEqualTo(400);
-    assertThat(send("PUT", calendar + "large.ics", "x".repeat(1048577)).statusCode())
-        .isEqualTo(413);
+    var oversized = send("PUT", calendar + "large.ics", "x".repeat(1048577));
+    assertThat(oversized.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(oversized), DavXml.CAL, "max-resource-size")).isNotNull();
     var chunked =
         request(calendar + "chunked.ics", aliceAuth)
             .PUT(
                 HttpRequest.BodyPublishers.ofInputStream(
                     () -> new java.io.ByteArrayInputStream(new byte[1048577])))
             .build();
-    assertThat(http.send(chunked, HttpResponse.BodyHandlers.ofString()).statusCode())
-        .isEqualTo(413);
+    var oversizedStream = http.send(chunked, HttpResponse.BodyHandlers.ofString());
+    assertThat(oversizedStream.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(oversizedStream), DavXml.CAL, "max-resource-size")).isNotNull();
     assertThat(send("PUT", calendar + "bad.ics", "malformed").statusCode()).isEqualTo(403);
     assertThat(
             send("PUT", calendar + "compressed.ics", "data", "Content-Encoding", "gzip")
@@ -1457,9 +1461,9 @@ class DavHttpIT {
             journals,
             query(
                 "<C:comp-filter name='VJOURNAL'><C:time-range start='20261126T090000Z' end='20261126T090001Z'/>"
-                    + "<C:prop-filter name='DESCRIPTION'><C:param-filter name='LANGUAGE'>"
-                    + "<C:text-match>fr</C:text-match></C:param-filter>"
-                    + "<C:text-match>Deux</C:text-match></C:prop-filter></C:comp-filter>"),
+                    + "<C:prop-filter name='DESCRIPTION'><C:text-match>Deux</C:text-match>"
+                    + "<C:param-filter name='LANGUAGE'><C:text-match>fr</C:text-match>"
+                    + "</C:param-filter></C:prop-filter></C:comp-filter>"),
             "Depth",
             "1");
     assertThat(found.statusCode()).isEqualTo(207);
