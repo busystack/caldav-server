@@ -19,6 +19,8 @@ docker info > /dev/null
 docker pull "$jdk_image"
 jdk_container=$(docker container create --network none --entrypoint /bin/true "$jdk_image")
 docker container cp "${jdk_container}:/opt/java/openjdk/." "$jdk_directory"
+cleanup
+jdk_container=''
 
 python3 - "$jdk_directory" <<'PY'
 from pathlib import Path
