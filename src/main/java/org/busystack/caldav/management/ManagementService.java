@@ -291,9 +291,9 @@ public class ManagementService {
   public void share(Authentication auth, UUID collection, String username, String permission) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     RecentAuthentication.requireMfa(auth);
-    if (!java.util.Set.of("READ", "WRITE", "REVOKE").contains(permission))
+    if (!java.util.Set.of("FREE_BUSY", "READ", "WRITE", "REVOKE").contains(permission))
       throw FormValidation.field(
-          "permission", "Choose read-only, read and write, or remove the grant.");
+          "permission", "Choose free/busy only, read-only, read and write, or remove the grant.");
     var member = accounts.find(username);
     if (member == null || (!member.enabled() && !"REVOKE".equals(permission)))
       throw FormValidation.field("username", "Enter the exact username of an active account.");

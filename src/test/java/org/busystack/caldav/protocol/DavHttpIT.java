@@ -753,6 +753,35 @@ class DavHttpIT {
   }
 
   @Test
+  void uidConflictsIdentifyTheConflictingHrefAndKeepBothCollectionsIntact() throws Exception {
+    String calendar = create("uid-target", "VEVENT");
+    String other = create("uid-source", "VEVENT");
+    String existing = calendar + "caf%C3%A9.ics";
+    String original = event("unique-existing", "Original");
+    assertThat(send("PUT", existing, original).statusCode()).isEqualTo(201);
+    assertThat(send("PUT", other + "source.ics", original).statusCode()).isEqualTo(201);
+    String properties = propRequest("<D:sync-token/>");
+    String before = text(send("PROPFIND", calendar, properties, "Depth", "0"),
+        DavXml.DAV, "sync-token");
+    var duplicate = send("PUT", calendar + "other.ics", original);
+    var changeUid = send("PUT", existing, event("changed-uid", "Changed"));
+    var copy = send("COPY", other + "source.ics", "",
+        "Destination", "https://calendar.example/team/dav" + calendar + "copy.ics");
+    var move = send("MOVE", other + "source.ics", "",
+        "Destination", "https://calendar.example/team/dav" + calendar + "move.ics");
+    for (var rejected : List.of(duplicate, changeUid, copy, move)) {
+      assertThat(rejected.statusCode()).isEqualTo(403);
+      Element conflict = DavXml.required(xml(rejected), DavXml.CAL, "no-uid-conflict");
+      assertThat(DavXml.scalarText(DavXml.required(conflict, DavXml.DAV, "href")))
+          .isEqualTo("https://calendar.example/team/dav" + existing);
+    }
+    assertThat(send("GET", existing, "").body()).isEqualTo(original);
+    assertThat(send("GET", other + "source.ics", "").body()).isEqualTo(original);
+    assertThat(text(send("PROPFIND", calendar, properties, "Depth", "0"),
+        DavXml.DAV, "sync-token")).isEqualTo(before);
+  }
+
+  @Test
   void copyMoveResourcesAndCollectionsRespectCollisionsAndSyncHistory() throws Exception {
     String source = create("source", "VEVENT"), destination = create("destination", "VEVENT");
     send("PUT", source + "one.ics", event("one", "Original"));

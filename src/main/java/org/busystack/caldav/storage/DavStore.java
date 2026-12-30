@@ -750,7 +750,7 @@ public class DavStore {
     if (destination != null && !overwrite)
       throw new StoreException(StoreException.Kind.PRECONDITION);
     if (destination != null && !destination.uid().equals(source.uid()))
-      throw new StoreException(StoreException.Kind.UID_CONFLICT);
+      throw StoreException.uidConflict(destinationName);
     CalendarContent.forStorage(
         source.content(), calendars.collection(actor, destinationCollection).component());
     var duplicate =
@@ -760,13 +760,10 @@ public class DavStore {
             destinationCollection,
             source.uid(),
             destinationName);
-    if (duplicate.stream()
-        .anyMatch(
-            name ->
-                !move
-                    || !sourceCollection.equals(destinationCollection)
-                    || !name.equals(sourceName)))
-      throw new StoreException(StoreException.Kind.UID_CONFLICT);
+    for (String name : duplicate) {
+      if (!move || !sourceCollection.equals(destinationCollection) || !name.equals(sourceName))
+        throw StoreException.uidConflict(name);
+    }
     java.sql.Timestamp unchangedDate =
         destination != null && java.util.Arrays.equals(source.content(), destination.content())
             ? java.sql.Timestamp.from(destination.modifiedAt())

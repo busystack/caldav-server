@@ -47,7 +47,7 @@ public class SyncContinuationStore {
         status -> {
           var states =
               jdbc.query(
-                  "SELECT c.generation,c.revision,c.min_retained_revision,s.recovery_epoch,a.enabled,(c.owner_id=a.id OR EXISTS(SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=a.id)) AS permitted FROM collections c CROSS JOIN system_state s CROSS JOIN accounts a WHERE c.id=? AND s.id=1 AND a.id=? FOR KEY SHARE OF c,s,a",
+                  "SELECT c.generation,c.revision,c.min_retained_revision,s.recovery_epoch,a.enabled,(c.owner_id=a.id OR EXISTS(SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=a.id AND m.permission<>'FREE_BUSY')) AS permitted FROM collections c CROSS JOIN system_state s CROSS JOIN accounts a WHERE c.id=? AND s.id=1 AND a.id=? FOR KEY SHARE OF c,s,a",
                   (rs, row) ->
                       new Current(
                           rs.getObject(1, UUID.class),

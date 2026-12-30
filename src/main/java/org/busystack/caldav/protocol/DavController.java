@@ -203,7 +203,7 @@ final class DavController {
           yield error(403, d("need-privileges"), href, privilege);
         }
         case PRECONDITION -> error(412, null);
-        case UID_CONFLICT -> error(403, c("no-uid-conflict"));
+        case UID_CONFLICT -> uidConflict(request, ex.conflictingResource());
         case INVALID_TOKEN -> error(403, d("valid-sync-token"));
         case LIMIT -> error(507, d("number-of-matches-within-limits"));
         case EXISTS -> methodNotAllowed(actor, paths.parse(request.getRequestURI()), null);
@@ -1021,6 +1021,18 @@ final class DavController {
         .headers(response.getHeaders())
         .header("Allow", allow())
         .body(response.getBody());
+  }
+
+  private ResponseEntity<byte[]> uidConflict(HttpServletRequest request, String resourceName) {
+    if (resourceName == null) return error(403, c("no-uid-conflict"));
+    String target =
+        request.getMethod().equals("PUT") ? request.getRequestURI() : request.getHeader("Destination");
+    List<String> path = new ArrayList<>(paths.parse(target));
+    path.set(path.size() - 1, resourceName);
+    var document = document();
+    var error = add(document, d("error"));
+    text(add(error, c("no-uid-conflict")), d("href"), paths.href(path, false));
+    return xml(403, document);
   }
 
   private static ResponseEntity<byte[]> queryError(QueryException ex) {

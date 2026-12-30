@@ -468,7 +468,7 @@ public class GroupService {
     else {
       if (!Set.of("FREE_BUSY", "READ", "WRITE").contains(permission))
         throw org.busystack.dav.management.FormValidation.field(
-            "permission", "Choose read-only, read and write, or remove the group grant.");
+            "permission", "Choose free/busy only, read-only, read and write, or remove the group grant.");
       jdbc.update(
           "INSERT INTO collection_group_members(collection_id,group_id,permission) VALUES (?,?,?) ON CONFLICT(collection_id,group_id) DO UPDATE SET permission=EXCLUDED.permission",
           collection,
