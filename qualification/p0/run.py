@@ -77,6 +77,8 @@ def main():
                 operations.compose(environment,'up','-d','--no-build','application')
             established.ready(base,fixture/'ca.pem',args.proxy)
             print('P0_HTTPS_READY',flush=True)
+            assert operations.sql(environment, 'SELECT NOT initialized AND NOT EXISTS (SELECT 1 FROM accounts) FROM installation_state;') == 't'
+            print('P0_FRESH_DATABASE_AND_UNINITIALIZED_INSTALLATION_PASSED',flush=True)
             print('P0_LOCAL_ISSUANCE',flush=True)
             result=operations.execute(['bash','scripts/initialize.sh'],environment)
             codes=re.findall(r'(?m)^[A-Za-z0-9_-]{43}$',result);assert len(codes)==1,'Expected exactly one operator-only code'
@@ -102,6 +104,13 @@ def main():
             logs=operations.compose(environment,'logs','--no-log-prefix','application')
             assert codes[0] not in logs and (fixture/'password').read_text().strip() not in logs and issued.read_text() not in logs,'Secret appeared in application logs'
             assert operations.sql(environment,'SELECT initialized AND code_verifier IS NULL FROM installation_state;')=='t'
+            assert operations.sql(environment, """
+                SELECT count(*)=2 AND count(*) FILTER (WHERE administrator AND username='demo-admin')=1
+                       AND count(*) FILTER (WHERE NOT administrator AND username='demo-user')=1
+                       AND bool_and(enabled AND password_hash IS NOT NULL AND password_hash LIKE '{pbkdf2-sha256-600k}%')
+                FROM accounts;
+            """) == 't'
+            print('P0_FRESH_LOCAL_ACCOUNT_ROLES_AND_PASSWORD_VERIFIERS_PASSED',flush=True)
             print('P0_LOCAL_CODE_AND_SECRET_LOG_CHECK_PASSED',flush=True)
         finally:
             operations.compose(environment,'down','--volumes','--remove-orphans','--timeout','10')

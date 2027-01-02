@@ -79,6 +79,36 @@ def check_running_jar(environment, expected):
     print("RUNNING_APPLICATION_SHA256=" + expected, flush=True)
 
 
+def upgrade_accounts(environment, federated, migrated):
+    """Bind each fixture account, epoch, registration, original public key and provider link."""
+    local_format = "{pbkdf2-sha256-600k}%" if migrated else "$2%"
+    identities = {}
+    predicates = {
+        "local": "a.username='browseradmin' AND a.administrator AND e.account_id IS NULL "
+                 f"AND a.password_hash LIKE '{local_format}'"
+    }
+    if federated:
+        predicates["federated"] = (
+            f"a.username='{oidc.INTERNAL_USERNAME}' AND NOT a.administrator AND a.password_hash IS NULL "
+            f"AND e.subject='{oidc.SUBJECT}' AND e.source='ALLOWLIST'"
+        )
+    for role, condition in predicates.items():
+        # Do not read passwords, credential bytes or any identifiers into the transcript.
+        value = operations.sql(environment, f"""
+            SELECT encode(sha256(convert_to(jsonb_build_array(
+                a.id, a.security_epoch, u.id, c.credential_id, encode(c.public_key,'hex'),
+                e.issuer, e.subject, e.source)::text, 'UTF8')), 'hex')
+            FROM accounts a JOIN user_entities u ON u.account_id=a.id
+            JOIN user_credentials c ON c.user_entity_user_id=u.id
+            LEFT JOIN external_identities e ON e.account_id=a.id
+            WHERE a.enabled AND {condition};
+        """)
+        if not re.fullmatch("[0-9a-f]{64}", value):
+            raise RuntimeError(f"Expected one {role} account and key with the required verifier and role")
+        identities[role] = value
+    return identities
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--application-image", required=True)
@@ -295,6 +325,8 @@ def main():
             selector.register(browser.stdout, selectors.EVENT_READ)
             pending = b""
             signals = set()
+            retained_accounts = None
+            retain_provider = args.oidc and args.upgrade_from in ("0.2.0", "pre-extraction")
             deadline = time.monotonic() + (1200 if args.restore else 600) + (240 if args.gnome else 0)
             password = (directory / "bootstrap-password").read_text().strip()
             while time.monotonic() < deadline:
@@ -372,12 +404,26 @@ def main():
                         browser.stdin.write(b"RESTORE_REVOKED_READER_VERIFIED\n")
                         browser.stdin.flush()
                     elif line == "READY_UPGRADE" and args.upgrade_from:
+                        if retain_provider:
+                            assert "OLD_FEDERATED_BROWSER_AND_JOURNAL_CREATED" in signals
+                        retained_accounts = upgrade_accounts(environment, retain_provider, False)
                         environment["COMPOSE_FILE"] = candidate_compose
                         operations.compose(environment, "up", "-d", "--no-build", "--no-deps", "--force-recreate", "application")
                         ready(base, directory / "ca.pem", args.proxy)
                         check_running_jar(environment, candidate)
+                        if upgrade_accounts(environment, retain_provider, False) != retained_accounts:
+                            raise RuntimeError("Replacement changed an account, key, epoch or external identity")
                         tls.verify_profile(base, directory / "ca.pem")
                         browser.stdin.write(b"UPGRADED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_UPGRADE_ACCOUNTS" and args.upgrade_from:
+                        if retain_provider:
+                            assert "LIVE_UPGRADED_ORGANIZATION_SESSION_OWNER_KEY_JOURNAL_AND_ROLE_PASSED" in signals
+                        assert "UPGRADED_LOCAL_PASSWORD_AND_ORIGINAL_PASSKEY_PASSED" in signals
+                        if upgrade_accounts(environment, retain_provider, True) != retained_accounts:
+                            raise RuntimeError("Reauthentication changed an account, key, epoch or external identity")
+                        print("LIVE_ACCOUNT_VERIFIER_MIGRATION_WITH_STABLE_EPOCH_AND_KEY_PASSED", flush=True)
+                        browser.stdin.write(b"UPGRADE_ACCOUNTS_VERIFIED\n")
                         browser.stdin.flush()
                     elif line == "READY_RESTART":
                         assert int(operations.sql(environment, "SELECT count(*) FROM user_credentials;")) == (2 if args.restore else 2 if args.oidc else 1)
@@ -398,6 +444,7 @@ def main():
             assert result == 0, "Browser qualification failed"
             if args.upgrade_from:
                 assert "READY_UPGRADE" in signals
+                assert "READY_UPGRADE_ACCOUNTS" in signals
                 assert ("LEGACY_PRIMARY_RETAINED_PROOF_REQUIRED_AND_KEY_REUSED_PASSED" if args.upgrade_from == "0.1.0"
                         else "EXISTING_PROOF_ACCEPTED_WITHOUT_REAUTHENTICATION_PASSED") in signals
                 assert "UPGRADED_GRANT_ROTATION_REVOCATION_AND_DEVICE_INDEPENDENCE_PASSED" in signals

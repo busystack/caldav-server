@@ -73,9 +73,32 @@ state, rotates and revokes the old grant, and verifies independent device access
 Published releases run with strict defaults. The fixed-source rehearsal also
 exercises the explicit client compatibility settings and group workflow.
 
-The 0.1.0 session can retain primary authentication but has no recorded
-assertion-key proof. The test requires the same cookie, refusal of a protected
-write, and a new assertion with the original key before use. A new password
-login at this boundary fails the test. For 0.2.0 and the rebuilt baseline, the
-existing proof must work without any sign-in redirect. Ordinary restart and
-recovery from backup have separate tests and different security expectations.
+The first request after replacement must exchange the historical `JSESSIONID`
+for a fresh Secure, HttpOnly, Lax `__Host-CalDAV` cookie. The original identifier
+must fail on replay. For 0.1.0 the primary proof survives but there is no prior
+assertion-key proof. A protected write must fail until the original key completes
+a new assertion. For 0.2.0 and the rebuilt baseline the proof must work without
+any sign-in redirect.
+
+Each profile then signs out and uses the original password and passkey again.
+The database check requires a BCrypt verifier before that login and a versioned
+PBKDF2 verifier afterwards. It compares the account, security epoch, user handle,
+credential identifier and public key at both boundaries. It also checks the
+provider identity and local role when an external user is present. Ordinary
+restart and recovery from backup have separate tests.
+
+For a live Keycloak upgrade, build the upstream fixture as above and supply the
+published 0.2.0 JAR. Run this additional profile separately from the three
+standalone upgrades.
+
+```sh
+python3 qualification/passkeys/run.py --application-image busystack-caldav:ci \
+  --oidc --strict-sync-depth --upgrade-from 0.2.0 --old-jar /path/to/caldav-server-0.2.0.jar
+```
+
+The historical executable signs in a real provider user, enrolls a second
+authenticator and creates a private task list and journal before replacement.
+The original federated browser must open the upgraded application without a
+redirect, exchange its cookie, retain both collection IDs and remain excluded
+from local administration. A fresh provider login must complete MFA with the
+original key before recovery can replace the credential.

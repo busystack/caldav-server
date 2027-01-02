@@ -5,8 +5,10 @@ import {issueDavCredential} from './dav-credentials.mjs';
 import {call, json} from './transport.mjs';
 import {qualifyOAuth} from './oauth.mjs';
 import {verifyPasskey} from './authentication.mjs';
-import {primaryCannotMutate} from './oidc.mjs';
-import {openCollection} from './portal-helpers.mjs';
+import {newFederatedUser,organizationPrimary,primaryCannotMutate,signOut} from './oidc.mjs';
+import {createCollection,openCollection,prefixOf} from './portal-helpers.mjs';
+import {navigateAfterEndpointReady} from './navigation.mjs';
+import {readFileSync} from 'node:fs';
 
 export async function createLegacyTasks(page, base, prefix) {
   const form = page.locator(`form[action="${prefix}/collections"]`);
@@ -41,6 +43,59 @@ async function property(page, base, path, headers, name) {
   return text;
 }
 
+export async function upgradedSession(context, base, previous, privateValues, request = call) {
+  const cookies = await context.cookies(base + '/');
+  const protectedCookies = cookies.filter(cookie => cookie.name === '__Host-CalDAV');
+  assert.equal(protectedCookies.length, 1, 'Exactly one protected session cookie must exist');
+  const [current] = protectedCookies;
+  assert.ok(current?.value && current.value !== previous, 'A retained session needs a new identifier');
+  privateValues.push(current.value);
+  assert.ok(current.secure && current.httpOnly && current.path === '/' && current.sameSite === 'Lax',
+    'The migrated session needs the protected host cookie');
+  assert.ok(!cookies.some(cookie => cookie.name === 'JSESSIONID'), 'The old browser cookie must be removed');
+  const stale = await request(base, '/', {headers: {Cookie: 'JSESSIONID=' + previous}});
+  assert.ok([302, 303, 401, 403].includes(stale.status), 'The old identifier must no longer authenticate');
+  return current.value;
+}
+
+export async function prepareOrganizationUpgrade(browser, base, privateValues, localSession) {
+  const retained = await newFederatedUser(browser, base, privateValues);
+  const cookies = await retained.context.cookies(base + '/');
+  const prior = cookies.find(cookie => cookie.name === 'JSESSIONID');
+  assert.ok(prior?.value && prior.value !== localSession, 'Two distinct historical sessions required');
+  privateValues.push(prior.value);
+  const journal = await createCollection(retained.page, base, 'Existing federated journal', 'VJOURNAL');
+  const tasks = await openCollection(retained.page, base, 'Federated browser-qualified tasks');
+  await retained.cdp.send('WebAuthn.setAutomaticPresenceSimulation',
+    {authenticatorId: retained.authenticatorId, enabled: false});
+  console.log('OLD_FEDERATED_BROWSER_AND_JOURNAL_CREATED');
+  return {...retained, previous: prior.value, journal, tasks};
+}
+
+export async function verifyOrganizationUpgrade(retained, base, privateValues) {
+  const {page, context, cdp, authenticatorId, previous, journal, tasks} = retained;
+  const home = await navigateAfterEndpointReady(page, base + '/');
+  assert.equal(home.status(), 200);
+  assert.ok(!home.request().redirectedFrom(), 'The live federated principal must survive replacement');
+  await upgradedSession(context, base, previous, privateValues);
+  await page.getByRole('heading', {name:'Overview', exact:true}).waitFor();
+  assert.equal(await openCollection(page, base, 'Existing federated journal'), journal);
+  assert.equal(await openCollection(page, base, 'Federated browser-qualified tasks'), tasks);
+  await page.goto(base + '/collections?scope=all');
+  assert.equal(await page.getByText('Browser-qualified tasks', {exact:true}).count(), 0);
+  assert.equal((await page.goto(base + '/admin')).status(), 403);
+  // Reuse the original authenticator before the recovery workflow replaces it.
+  await signOut(page, base);
+  await organizationPrimary(page, base, privateValues);
+  await primaryCannotMutate(page, base);
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId, enabled: true});
+  await verifyPasskey(page, base);
+  assert.equal(await openCollection(page, base, 'Existing federated journal'), journal);
+  assert.equal((await page.goto(base + '/admin')).status(), 403);
+  await page.goto(base + '/');
+  console.log('LIVE_UPGRADED_ORGANIZATION_SESSION_OWNER_KEY_JOURNAL_AND_ROLE_PASSED');
+}
+
 export async function replaceApplication({page, base, context, mfaSession, privateValues, waitFor, legacy}) {
   const device = legacy ? await oldDevice(page, base, privateValues)
     : await issueDavCredential(page, base, privateValues, 'Before upgrade');
@@ -66,14 +121,10 @@ export async function replaceApplication({page, base, context, mfaSession, priva
   });
   console.log('READY_UPGRADE');
   await waitFor('UPGRADED');
-  const first = await page.goto(base + '/');
+  const first = await navigateAfterEndpointReady(page, base + '/');
   assert.equal(first.status(), 200);
   const sessionId = async () => (await context.cookies()).find(cookie => cookie.name === '__Host-CalDAV')?.value;
-  const current = await sessionId();
-  assert.ok(current && current !== mfaSession, 'Rotate the pre-upgrade session identifier without losing its authentication');
-  assert.equal((await context.cookies(base)).some(cookie => cookie.name === 'JSESSIONID'), false);
-  const stale = await call(base, '/', {headers: {Cookie: 'JSESSIONID=' + mfaSession}});
-  assert.ok([302, 303, 401, 403].includes(stale.status), 'The old session identifier must no longer authenticate');
+  const current = await upgradedSession(context, base, mfaSession, privateValues);
   if (legacy) {
     // 0.1.0 has no assertion-key proof. Preserve primary authentication but never manufacture proof.
     assert.equal(new URL(page.url()).pathname, new URL(base + '/auth/continue').pathname);
@@ -116,5 +167,19 @@ export async function replaceApplication({page, base, context, mfaSession, priva
   assert.equal(json(denied).error, 'invalid_grant');
   assert.equal((await call(base, path, {headers})).status, 200);
   console.log('UPGRADED_GRANT_ROTATION_REVOCATION_AND_DEVICE_INDEPENDENCE_PASSED');
+  // Prove a real credential upgrade while the original local key and DAV data still exist.
+  await signOut(page, base);
+  await page.goto(base + '/login');
+  await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);
+  await page.locator('input[name=password]').fill(readFileSync(process.env.BUSYSTACK_BROWSER_PASSWORD_FILE, 'utf8').trimEnd());
+  await Promise.all([page.waitForURL(url => url.pathname === prefixOf(base) + '/auth/continue'),
+    page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
+  await primaryCannotMutate(page, base);
+  await verifyPasskey(page, base);
+  await openCollection(page, base, 'Browser-qualified tasks');
+  assert.equal((await call(base, path, {headers})).body, before.body);
+  assert.equal(await property(page, base, path, headers, 'getetag'), etag);
+  assert.equal(await property(page, base, collection, headers, 'sync-token'), sync);
+  console.log('UPGRADED_LOCAL_PASSWORD_AND_ORIGINAL_PASSKEY_PASSED');
   console.log('LIVE_UPGRADE_SESSION_PASSKEY_DEVICE_DATA_AND_VALIDATORS_PASSED');
 }

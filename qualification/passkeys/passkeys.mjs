@@ -1,4 +1,4 @@
-import {createLegacyTasks,replaceApplication} from './upgrade.mjs';
+import {createLegacyTasks,replaceApplication,prepareOrganizationUpgrade,verifyOrganizationUpgrade} from './upgrade.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {qualifyImportProcessInterruption} from './portability-crash.mjs';
 import {qualifyPersonalPortal,qualifyPortalPresentation} from './portal.mjs';
@@ -68,7 +68,23 @@ try {
   assert.ok(mfaSession && mfaSession !== passwordSession, 'Passkey authentication must rotate session ID');
   if (legacy) await createLegacyTasks(page,base,prefix);
   else await createCollection(page,base,'Browser-qualified tasks','VTODO');
-  if (upgrade) await replaceApplication({page, base, context, mfaSession, privateValues, waitFor, legacy});
+  const localKey = enabled => cdp.send('WebAuthn.setAutomaticPresenceSimulation',
+    {authenticatorId: localAuthenticator.authenticatorId, enabled});
+  let retained;
+  if (upgrade && !legacy && process.env.BUSYSTACK_BROWSER_OIDC === 'true') {
+    await localKey(false);
+    retained = await prepareOrganizationUpgrade(browser, base, privateValues, mfaSession);
+    await localKey(true);
+  }
+  if (upgrade) {
+    await replaceApplication({page, base, context, mfaSession, privateValues, waitFor, legacy});
+    if (retained) {
+      await localKey(false);
+      await verifyOrganizationUpgrade(retained, base, privateValues);
+    }
+    console.log('READY_UPGRADE_ACCOUNTS');
+    await waitFor('UPGRADE_ACCOUNTS_VERIFIED');
+  }
   console.log('PASSWORD_PLUS_WEBAUTHN_AND_MUTATION_PASSED');
   const localPortal=await qualifyPersonalPortal(page,base,privateValues,process.env.BUSYSTACK_BROWSER_USERNAME);
   if (process.env.BUSYSTACK_GNOME_ONLY !== 'true') await qualifyPortalPresentation(page,base,localPortal,true);
@@ -89,8 +105,8 @@ try {
   let currentUsername = process.env.BUSYSTACK_BROWSER_USERNAME;
   let collectionName = 'Browser-qualified tasks';
   if (process.env.BUSYSTACK_BROWSER_OIDC === 'true') {
-    await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId: localAuthenticator.authenticatorId, enabled: false});
-    const federated = await newFederatedUser(browser, base, privateValues);
+    await localKey(false);
+    const federated = retained ?? await newFederatedUser(browser, base, privateValues);
     context = federated.context;
     page = federated.page;
     activeCdp = federated.cdp;
@@ -109,7 +125,8 @@ try {
       collectionName, cdp: activeCdp, authenticatorId: activeAuthenticatorId, waitFor});
   }
   const persistentCookie = (await context.cookies()).find(value => value.name === '__Host-CalDAV')?.value;
-  if (persistentCookie) privateValues.push(persistentCookie);
+  assert.ok(persistentCookie, 'The authenticated session must be present before restart');
+  privateValues.push(persistentCookie);
   console.log('READY_RESTART');
   await waitFor('RESTARTED');
   await page.goto(base + '/');
