@@ -85,7 +85,7 @@ jobs:
           PYTHON
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          d3166abf422d66fd6bddcc60e901cd533f90a67e9ad70c9ecfc786d5d22246ad  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          83eeff8bfa9019a5b8068f6e01947e91418730f9c091ca69c1c776b0c84f38ae  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
@@ -108,6 +108,10 @@ jobs:
         run: python3 -m unittest discover -s qualification/passkeys -p 'test_*.py'
       - name: Build isolated browser qualification image
         run: docker build --tag busystack-passkey-browser:qualification qualification/passkeys
+      - name: Carry live MFA sessions and DAV data through historical executable replacement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-browser-upgrades.sh busystack-caldav:ci | tee target/upgrades-qualification.txt
       - name: Verify browser WebAuthn and MFA over trusted test TLS
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --groups | tee target/browser-qualification.txt
       - name: Verify strict installation defaults over real HTTPS

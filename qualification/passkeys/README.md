@@ -54,3 +54,28 @@ The optional historical `--workload` measurement profile additionally seeds only
 `--workload` also requires the exact native Thunderbird prerequisite (`--thunderbird-binary` or `BUSYSTACK_THUNDERBIRD_BINARY`, default `.client-tools/thunderbird/thunderbird`). It re-runs both independent Python and native headless Thunderbird same-resource event/task round trips against the **final packaged server**, with no compatibility-enabling override. Missing prerequisites fail visibly. The earlier Maven integration run is separate evidence rather than a substitute for this artifact-level execution.
 
 The expanded fixture's selective query has a request-specific 150-second client deadline, while all other capacity requests keep 60 seconds and the process keeps its 900-second bound. The pinned proxy uses a 120-second read deadline and unchanged 5-second connect deadline. This adjustment follows a fixed 10,037-resource real-HTTP selective query taking 41.564 seconds at a 256 MiB heap, beyond the former 30-second proxy deadline; see [measurement scope](../../docs/performance.md). It does not extend authentication, MFA or token policy and does not permit unlimited query work.
+
+## Live upgrades
+
+Run `bash scripts/verify-browser-upgrades.sh busystack-caldav:ci` after building
+the candidate image and browser image above. The command needs the original Git
+history, GitHub CLI release access and the pinned JDK. It downloads the published
+0.1.0 and 0.2.0 JARs and checks their SHA-256 values against the pinned release
+digests before use. A third run rebuilds 5d20fbd3a1378a3aeca27ad4a2d9e43b10d3987c
+from source. Only the first two profiles use historical release binaries.
+
+Each profile bootstraps the old executable in the candidate runtime and creates
+a task list, application password, event, OAuth grant and live passkey session
+over trusted HTTPS. Only the application container is replaced. The test checks
+both running JAR hashes and keeps PostgreSQL, browser context, origin, trust,
+authenticator and cookies intact. It compares event data, validators and sync
+state, rotates and revokes the old grant, and verifies independent device access.
+Published releases run with strict defaults. The fixed-source rehearsal also
+exercises the explicit client compatibility settings and group workflow.
+
+The 0.1.0 session can retain primary authentication but has no recorded
+assertion-key proof. The test requires the same cookie, refusal of a protected
+write, and a new assertion with the original key before use. A new password
+login at this boundary fails the test. For 0.2.0 and the rebuilt baseline, the
+existing proof must work without any sign-in redirect. Ordinary restart and
+recovery from backup have separate tests and different security expectations.

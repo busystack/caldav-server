@@ -1,3 +1,4 @@
+import {createLegacyTasks,replaceApplication} from './upgrade.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {qualifyImportProcessInterruption} from './portability-crash.mjs';
 import {qualifyPersonalPortal,qualifyPortalPresentation} from './portal.mjs';
@@ -36,11 +37,15 @@ try {
   const localAuthenticator = await cdp.send('WebAuthn.addVirtualAuthenticator', {options: {protocol: 'ctap2', transport: 'internal',
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}});
   await navigateAfterEndpointReady(page, base + '/login');
-  await captureWorkflow(page,'sign-in');
+  const upgrade = process.env.BUSYSTACK_UPGRADE_FROM;
+  const legacy = upgrade === '0.1.0';
+  if (!legacy) await captureWorkflow(page,'sign-in');
   assert.equal(await page.locator('meta[name=csrf-token]').count(), 1);
   await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);
   await page.locator('input[name=password]').fill(password);
-  await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
+  if (legacy) await Promise.all([page.waitForURL(base + '/'),
+    page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+  else await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
   const passwordSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
   assert.ok(passwordSession);
   privateValues.push(passwordSession);
@@ -53,13 +58,17 @@ try {
   }, prefix + '/collections');
   assert.equal(passwordOnly, 403, 'Password alone must not authorize account mutations');
   await page.goto(base + '/security/passkeys');
-  await page.getByRole('button', {name: 'Create passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
-  await verifyPasskey(page,base);
+  await page.getByRole('button', {name: legacy ? 'Register passkey' : 'Create passkey', exact: true}).click();
+  await page.locator('#security-status').filter({hasText: legacy ? 'Passkey registered.' : 'Passkey saved.'}).waitFor();
+  if (legacy) await Promise.all([page.waitForURL(base + '/'),
+    page.getByRole('button', {name:'Verify passkey to complete MFA', exact:true}).click()]);
+  else await verifyPasskey(page,base);
   const mfaSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
   if (mfaSession) privateValues.push(mfaSession);
   assert.ok(mfaSession && mfaSession !== passwordSession, 'Passkey authentication must rotate session ID');
-  await createCollection(page,base,'Browser-qualified tasks','VTODO');
+  if (legacy) await createLegacyTasks(page,base,prefix);
+  else await createCollection(page,base,'Browser-qualified tasks','VTODO');
+  if (upgrade) await replaceApplication({page, base, context, mfaSession, privateValues, waitFor, legacy});
   console.log('PASSWORD_PLUS_WEBAUTHN_AND_MUTATION_PASSED');
   const localPortal=await qualifyPersonalPortal(page,base,privateValues,process.env.BUSYSTACK_BROWSER_USERNAME);
   if (process.env.BUSYSTACK_GNOME_ONLY !== 'true') await qualifyPortalPresentation(page,base,localPortal,true);
