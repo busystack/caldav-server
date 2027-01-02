@@ -49,3 +49,95 @@ Keep an inventory per installation with the endpoint, purpose, principal, issuer
 Record the active destinations. Application diagnostics and committed account events go to process output and then to the authenticated collector. Database logs go through its separate Docker logging connection. The restricted security activity table keeps at most 10,000 entries for up to 30 days. There is no remote operator-console sink for initialization secrets. Keep gateway logs at the same protection level and exclude paths, request bodies, raw authorization headers, cookies, query strings and responses. Use a trusted time source. Review source continuity, time skew and drop counters. Inspect remote receiver authorization and denied attempts to alter a retained record. Retain incident evidence independently from application hosts, test recovery of the log archive, and set a documented retention period under local privacy rules. Do not restore revoked client access during an incident.
 
 Review vulnerability advisories weekly and component updates at least monthly. For actively exploited or critical findings, contain within 24 hours and fix within 72 hours. Resolve high severity within seven days, medium within 30 days and low within 90 days. Triage unknown severity within one business day. Track each finding with an accountable owner, affected coordinates and image digest, reachability, remediation and re-verification. Fail release checks on an unavailable feed or blocked severity. A remediation deadline does not exempt a component from a stricter build rule.
+
+## Public HTTPS request limits
+
+Expose only a trusted HTTPS proxy on a dedicated hostname. The hardened
+profile accepts ordinary HTTP/1.1 at the gateway and uses HTTP/1.1 to
+the application. Leave the HTTP/2 and HTTP/3 listeners disabled unless
+their separate framing paths have been qualified. Keep the current
+supported server and gateway releases. Never join raw request headers,
+copy a client-supplied Transfer-Encoding or Content-Length into the
+upstream configuration, or enable arbitrary connection upgrades. Let
+the gateway parse each request and generate its own upstream framing.
+Only an exclusive gateway may supply X-BusyStack-Client-IP.
+
+Use the socket peer as the rate key. Allow 30 requests per second per
+address, a burst of 120 and 24 simultaneous requests. Reject oversized
+bursts and excess concurrency with 429. These controls complement login
+throttling, body limits, authorization and service-specific budgets. A
+trusted NAT may aggregate many devices under one key. Size and test its
+allocation before admitting traffic. Use separate shared-memory zone
+names for different services. Watch for sustained rejections, resource
+saturation, malformed requests and a missing upstream. Do not log URLs
+that may contain private names, OAuth codes or login state.
+
+The following configuration belongs inside nginx's http context. Replace
+the public name, certificate files and upstream address with the dedicated
+deployment's values. The trusted upstream certificate must cover the DNS
+name supplied to proxy_ssl_name. Serve the public service from the origin
+root. For a prefix deployment limit the proxy location to that prefix,
+deny the prefixed actuator paths as well, route the service discovery URLs
+and preserve the original request target.
+
+```nginx
+limit_req_zone $binary_remote_addr zone=caldav_requests:2m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=caldav_connections:1m;
+server {
+    listen 443 ssl;
+    server_name caldav.example.org;
+    ssl_certificate /etc/tls/public.pem;
+    ssl_certificate_key /etc/tls/private.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log off;
+    gzip off;
+    client_max_body_size 65m;
+    client_header_timeout 10s;
+    client_body_timeout 120s;
+    proxy_read_timeout 660s;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_ssl_server_name on;
+    proxy_ssl_name caldav.example.org;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/tls/backend-ca.pem;
+    limit_req zone=caldav_requests burst=120 nodelay;
+    limit_req_status 429;
+    limit_conn caldav_connections 24;
+    limit_conn_status 429;
+    proxy_http_version 1.1;
+    proxy_hide_header Content-Security-Policy;
+    proxy_hide_header Referrer-Policy;
+    add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'" always;
+    add_header Referrer-Policy no-referrer always;
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Content-Type-Options;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    proxy_set_header Host caldav.example.org;
+    proxy_set_header Connection "";
+    proxy_set_header Forwarded "";
+    proxy_set_header X-BusyStack-Client-IP $remote_addr;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Proto "";
+    proxy_set_header X-Forwarded-Prefix "";
+    location = /actuator { return 404; }
+    location ^~ /actuator/ { return 404; }
+    location ^~ /dav/ { client_max_body_size 1m; proxy_pass https://application:8080; }
+    location / { proxy_pass https://application:8080; }
+}
+```
+
+Run nginx -t with the installed trust material. Check a normal page, a
+redirect and a denied path for a single copy of each protection header.
+Exercise the quota with an isolated test source and ensure a different
+source can still issue requests. Keep the public origin and redirects
+fixed regardless of forwarded client headers.
+
+Use a 65 MiB upper bound for calendar preview and a 1 MiB cap for
+DAV writes. The root and subpath loopback examples in the bundle set
+these per-route limits for an isolated host. Replace their loopback
+transport with the verified TLS configuration above for the encrypted
+backend profile.
