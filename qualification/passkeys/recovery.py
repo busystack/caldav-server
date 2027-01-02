@@ -50,9 +50,9 @@ class Checkpoint:
         request = XML.Element('{DAV:}sync-collection')
         XML.SubElement(request, '{DAV:}sync-token').text = token
         XML.SubElement(request, '{DAV:}sync-level').text = '1'
-        XML.SubElement(XML.SubElement(request, '{DAV:}prop'), '{DAV:}getetag')
         if limit is not None:
             XML.SubElement(XML.SubElement(request, '{DAV:}limit'), '{DAV:}nresults').text = str(limit)
+        XML.SubElement(XML.SubElement(request, '{DAV:}prop'), '{DAV:}getetag')
         return self.request(path or self.collection_path, 'REPORT',
             {'Authorization': 'Basic ' + encoded, 'Content-Type': 'application/xml', 'Depth': '0'}, XML.tostring(request))
 

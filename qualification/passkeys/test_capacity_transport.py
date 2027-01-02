@@ -7,12 +7,45 @@ from urllib.request import Request
 import unittest
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as XML
+import recovery
 
 spec=importlib.util.spec_from_file_location('capacity_transport',Path(__file__).resolve().parents[1]/'clients/capacity.py')
 capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
 
 
 class CapacityTransportTest(unittest.TestCase):
+    def test_sync_body_uses_the_rfc6578_section_6_1_sequence(self):
+        for token in (None, 'https://fixture.invalid/sync/123?a&b'):
+            for content in (False, True):
+                root = XML.fromstring(capacity.sync_body(token, content))
+                self.assertEqual(root.tag, '{DAV:}sync-collection')
+                self.assertEqual([x.tag for x in root], [
+                    '{DAV:}sync-token', '{DAV:}sync-level', '{DAV:}limit', '{DAV:}prop'])
+                self.assertEqual(root[0].text, token)
+                self.assertEqual(root[1].text, '1')
+                self.assertEqual(root[2].findtext('{DAV:}nresults'), '97')
+                expected = ['{DAV:}getetag']
+                if content:
+                    expected.append('{urn:ietf:params:xml:ns:caldav}calendar-data')
+                self.assertEqual([x.tag for x in root[3]], expected)
+
+    def test_backup_report_preserves_optional_limit_and_etag_order(self):
+        checkpoint = object.__new__(recovery.Checkpoint)
+        checkpoint.request = Mock()
+        for limit in (None, 1):
+            checkpoint.report('fixture', token='urn:prior', path='/cal/', limit=limit)
+            path, method, headers, body = checkpoint.request.call_args.args
+            self.assertEqual((path, method, headers['Depth']), ('/cal/', 'REPORT', '0'))
+            root = XML.fromstring(body)
+            self.assertEqual(root.tag, '{DAV:}sync-collection')
+            expected = ['{DAV:}sync-token', '{DAV:}sync-level']
+            if limit is not None:
+                expected.append('{DAV:}limit')
+                self.assertEqual(root[2].findtext('{DAV:}nresults'), '1')
+            self.assertEqual([x.tag for x in root], expected + ['{DAV:}prop'])
+            self.assertEqual((root[0].text, root[1].text), ('urn:prior', '1'))
+            self.assertEqual([x.tag for x in root[-1]], ['{DAV:}getetag'])
+
     def test_ordinary_request_keeps_sixty_second_transport_timeout(self):
         request=Request('https://fixture.invalid/calendar/')
         context=object();response=object()
