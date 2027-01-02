@@ -415,6 +415,20 @@ COMMIT;""")
                 restored["BUSYSTACK_QUALIFICATION_SUBNET"] = str(next(fixture_networks))
             projects.append(restored)
             compose(restored, "up", "-d", "--wait", "--wait-timeout", "120", "database")
+            # An incomplete dump can have a matching checksum if it was transferred with
+            # a freshly generated sidecar. The producer must exit before the final COMMIT.
+            if initial_version is None:
+                truncated = private / "truncated.dump"
+                data = archive.read_bytes()
+                truncated.write_bytes(data[:len(data)//2])
+                sidecar = private / "truncated.dump.sha256"
+                for candidate in (archive, truncated):
+                    sidecar.write_text(hashlib.sha256(candidate.read_bytes()).hexdigest() + "  " + candidate.name + "\n")
+                    failed = subprocess.run(["./scripts/restore.sh", str(truncated)], cwd=ROOT,
+                        env=restored, text=True, capture_output=True, timeout=300)
+                    assert failed.returncode != 0 and "Restored database" not in failed.stdout
+                    assert sql(restored, "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema');") == "0"
+                print("OPERATIONS_MISMATCHED_SIDECAR_AND_PARTIAL_DUMP_ROLLED_BACK", flush=True)
             execute(["./scripts/restore.sh", str(archive)], restored)
             if initial_version is None:
                 assert sql(restored, "SELECT count(*) FROM browser_issuance_intents;") == "0"
@@ -564,13 +578,24 @@ def negative_restores(source, private, projects, networks=None):
         ("duplicate", appended.format(version="'13'"), "Duplicate migration versions"),
         ("missing-v1", "DELETE FROM flyway_schema_history WHERE version='1';", "Missing V1 migration history"),
     ]
+    for schema, name, next_version in (
+        ("dav_common_migrations", "identity", "2"),
+        ("caldav_migrations", "CalDAV", "3"),
+    ):
+        table = schema + ".flyway_schema_history"
+        mutation = appended.replace("flyway_schema_history", table).format(version="'" + next_version + "'")
+        cases.append(("future-" + name.lower(), mutation, "Unsupported " + name + " migration history"))
     for label, mutation, message in cases:
         archive = private / ("invalid-" + label + ".dump")
         try:
             sql(source, mutation)
             execute(["./scripts/backup.sh", str(archive)], source)
         finally:
-            sql(source, restore_history)
+            if label.startswith("future-"):
+                table = ("dav_common_migrations" if label == "future-identity" else "caldav_migrations") + ".flyway_schema_history"
+                sql(source, "DELETE FROM " + table + " WHERE script='negative.sql';")
+            else:
+                sql(source, restore_history)
         target = source.copy()
         target["COMPOSE_PROJECT_NAME"] += "-negative-" + label
         if networks:
@@ -583,6 +608,9 @@ def negative_restores(source, private, projects, networks=None):
         assert message in result.stderr, (label, result.stderr[-1000:])
         assert "Restored database, disabled all accounts" not in result.stdout
         assert "application" not in compose(target, "ps", "--status", "running", "--services").splitlines()
+        # Nonempty targets are refused. A rejected restore must not leave an activated
+        # account, credential, or even a partially restored schema behind.
+        assert sql(target, "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema');") == "0"
         print("OPERATIONS_UNSUPPORTED_HISTORY_REJECTED=" + label + "; application remains stopped; no success message", flush=True)
         compose(target, "down", "--volumes", "--remove-orphans", "--timeout", "10")
         projects.remove(target)
