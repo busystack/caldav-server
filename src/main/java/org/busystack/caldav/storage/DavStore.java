@@ -11,6 +11,8 @@ import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
 import org.busystack.caldav.calendar.CalendarValidationException;
+import org.busystack.caldav.calendar.query.QueryException;
+import org.busystack.caldav.storage.DavStore.MemberValidationFailure.Kind;
 import org.busystack.caldav.xml.XmlCharacters;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -52,18 +54,40 @@ public class DavStore {
 
   public record PutResult(CalendarStore.Resource resource, boolean created, boolean transformed) {}
 
-  /** A recursive transfer was rolled back after a specific member failed admission. */
+  /**
+   * A recursive operation failed at a specific member. Keep its existing binding, including the
+   * actor's home, rather than constructing a destination URL outside the namespace budget.
+   */
   public static final class MemberValidationFailure extends RuntimeException {
-    private final List<String> path;
-    private final CalendarValidationException.Reason reason;
+    public enum Kind {
+      CALENDAR,
+      NAMESPACE,
+      PROPERTY_BUDGET,
+      COMPLEXITY,
+      OWNER
+    }
 
-    MemberValidationFailure(Binding binding, String name, CalendarValidationException failure) {
+    private final Kind kind;
+    private final List<String> path;
+    private final boolean collection;
+
+    private MemberValidationFailure(
+        Binding binding, String name, Kind kind, RuntimeException failure) {
       super(failure);
       var segments = new ArrayList<>(List.of("calendars", binding.home().toString()));
       segments.addAll(List.of(binding.path().split("/")));
-      segments.add(name);
+      if (name != null) segments.add(name);
       path = List.copyOf(segments);
-      reason = failure.reason();
+      collection = name == null;
+      this.kind = kind;
+    }
+
+    public Kind kind() {
+      return kind;
+    }
+
+    public boolean collection() {
+      return collection;
     }
 
     public List<String> path() {
@@ -71,7 +95,9 @@ public class DavStore {
     }
 
     public CalendarValidationException.Reason reason() {
-      return reason;
+      return getCause() instanceof CalendarValidationException invalid
+          ? invalid.reason()
+          : CalendarValidationException.Reason.INVALID_DATA;
     }
   }
 
@@ -729,8 +755,7 @@ public class DavStore {
     List<Binding> tree = tree(home, path);
     lockCollections(
         tree.stream().filter(Binding::calendar).map(Binding::collectionId).toArray(UUID[]::new));
-    for (Binding binding : tree)
-      if (binding.calendar()) requireOwner(actor, binding.collectionId());
+    for (Binding binding : tree) requireRemoval(actor, path, binding);
     for (Binding binding : tree)
       if (binding.calendar())
         jdbc.update("DELETE FROM collections WHERE id=?", binding.collectionId());
@@ -897,15 +922,20 @@ public class DavStore {
     source = resolve(actor, sourceHome, sourcePath);
     condition.check(bindingEtag(source), true);
     for (Binding item : selected) {
-      calendarsIfVisible(actor, item);
-      if (move && item.calendar()) requireOwner(actor, item.collectionId());
+      if (move) requireRemoval(actor, sourcePath, item);
+      else if (item.calendar()) calendars.collection(actor, item.collectionId());
     }
-    for (Binding item : replaced) if (item.calendar()) requireOwner(actor, item.collectionId());
+    for (Binding item : replaced) requireRemoval(actor, destinationPath, item);
     // Validate the entire resulting namespace before deleting an overwritten destination.
     for (Binding item : selected) {
       String target = destinationPath + item.path().substring(sourcePath.length());
-      DavNamespace.binding(target, item.calendar());
-      propertyCopyBudget(item, deep);
+      try {
+        DavNamespace.binding(target, item.calendar());
+      } catch (IllegalArgumentException invalid) {
+        if (item.path().equals(sourcePath)) throw invalid;
+        throw new MemberValidationFailure(item, null, Kind.NAMESPACE, invalid);
+      }
+      propertyCopyBudget(item, sourcePath, deep);
       if (item.calendar() && deep) {
         String component = calendars.collection(actor, item.collectionId()).component();
         jdbc.query(
@@ -919,13 +949,24 @@ public class DavStore {
             },
             (org.springframework.jdbc.core.RowCallbackHandler)
                 rs -> {
-                  DavNamespace.resource(target, rs.getString(1));
+                  String name = rs.getString(1);
+                  try {
+                    DavNamespace.resource(target, name);
+                  } catch (IllegalArgumentException invalid) {
+                    throw new MemberValidationFailure(item, name, Kind.NAMESPACE, invalid);
+                  }
                   // Previously accepted invalid content remains retrievable, but cannot be
                   // admitted at another URI by bypassing the current write-time constraints.
                   try {
                     CalendarContent.forStorage(rs.getBytes(2), component);
                   } catch (CalendarValidationException invalid) {
-                    throw new MemberValidationFailure(item, rs.getString(1), invalid);
+                    throw new MemberValidationFailure(item, name, Kind.CALENDAR, invalid);
+                  } catch (QueryException invalid) {
+                    var kind =
+                        invalid.kind() == QueryException.Kind.LIMIT_EXCEEDED
+                            ? Kind.COMPLEXITY
+                            : Kind.CALENDAR;
+                    throw new MemberValidationFailure(item, name, kind, invalid);
                   }
                 });
       }
@@ -1010,11 +1051,19 @@ public class DavStore {
     return !existed;
   }
 
-  private void calendarsIfVisible(UUID actor, Binding item) {
-    if (item.calendar()) calendars.collection(actor, item.collectionId());
+  private void requireRemoval(UUID actor, String root, Binding item) {
+    if (!item.calendar()) return;
+    try {
+      requireOwner(actor, item.collectionId());
+    } catch (StoreException failure) {
+      // Never expose the name of a hidden binding. OWNER is checked only after read access.
+      if (item.path().equals(root)
+          || failure.requiredAccess() != StoreException.RequiredAccess.OWNER) throw failure;
+      throw new MemberValidationFailure(item, null, Kind.OWNER, failure);
+    }
   }
 
-  private void propertyCopyBudget(Binding binding, boolean deep) {
+  private void propertyCopyBudget(Binding binding, String root, boolean deep) {
     boolean excessive;
     if (!binding.calendar())
       excessive =
@@ -1031,15 +1080,20 @@ public class DavStore {
                   "SELECT count(*)>1000 OR COALESCE(sum(octet_length(xml)),0)>1048576 FROM dav_collection_properties WHERE collection_id=?",
                   Boolean.class,
                   binding.collectionId()));
-      if (deep && !excessive)
-        excessive =
-            Boolean.TRUE.equals(
-                jdbc.queryForObject(
-                    "SELECT EXISTS(SELECT 1 FROM dav_resource_properties WHERE collection_id=? GROUP BY resource_name HAVING count(*)>1000 OR sum(octet_length(xml))>1048576)",
-                    Boolean.class,
-                    binding.collectionId()));
+      if (deep && !excessive) {
+        var names =
+            jdbc.queryForList(
+                "SELECT resource_name FROM dav_resource_properties WHERE collection_id=? GROUP BY resource_name HAVING count(*)>1000 OR sum(octet_length(xml))>1048576 ORDER BY resource_name LIMIT 1",
+                String.class,
+                binding.collectionId());
+        if (!names.isEmpty())
+          throw new MemberValidationFailure(binding, names.getFirst(), Kind.PROPERTY_BUDGET, null);
+      }
     }
-    if (excessive) limit();
+    if (excessive) {
+      if (binding.path().equals(root)) limit();
+      throw new MemberValidationFailure(binding, null, Kind.PROPERTY_BUDGET, null);
+    }
   }
 
   private Map<QName, String> folderProperties(UUID home, String path) {

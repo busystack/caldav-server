@@ -41,35 +41,34 @@ final class DavPrincipalReports {
     List<DavNode> result = new ArrayList<>();
     if (is(root, DAV, "principal-property-search")) {
       requireDepthZero(request);
-      List<Element> searches =
-          children(root).stream().filter(e -> is(e, DAV, "property-search")).toList();
+      // Validate every clause even if there are no principals in the selected scope.
+      var searches = children(root, DAV, "property-search");
       if (searches.isEmpty()) throw new DavException(400, null);
+      List<String> terms = new ArrayList<>();
+      boolean searchable = true;
+      for (Element search : searches) {
+        var clause = children(search, DAV, "prop", "match");
+        if (clause.size() != 2
+            || !is(clause.getFirst(), DAV, "prop")
+            || !is(clause.getLast(), DAV, "match")) throw new DavException(400, null);
+        var names = children(clause.getFirst());
+        String match = scalarText(clause.getLast());
+        if (names.isEmpty() || match.length() > 8192) throw new DavException(400, null);
+        searchable &= names.stream().allMatch(p -> is(p, DAV, "displayname"));
+        terms.add(match.toLowerCase(Locale.ROOT));
+      }
       boolean collectionSet = child(root, DAV, "apply-to-principal-collection-set") != null;
       if (!collectionSet && !node.collection()) throw new DavException(403, d("supported-report"));
-      for (var principal : store.principals(actor)) {
-        DavNode candidate =
-            resources.resolve(actor, List.of("principals", principal.id().toString()));
-        if (!collectionSet
-            && !(candidate.segments().size() > node.segments().size()
-                && candidate.segments().subList(0, node.segments().size()).equals(node.segments())))
-          continue;
-        boolean matches = true;
-        for (Element search : searches) {
-          Element prop = required(search, DAV, "prop"), match = required(search, DAV, "match");
-          if (children(prop).isEmpty() || scalarText(match).length() > 8192)
-            throw new DavException(400, null);
-          boolean propertyMatch = true;
-          for (Element p : children(prop)) {
-            propertyMatch &=
-                name(p).equals(d("displayname"))
-                    && principal
-                        .displayName()
-                        .toLowerCase(Locale.ROOT)
-                        .contains(scalarText(match).toLowerCase(Locale.ROOT));
-          }
-          matches &= propertyMatch;
+      if (searchable) {
+        for (var principal : store.principals(actor)) {
+          var path = List.of("principals", principal.id().toString());
+          if (!collectionSet
+              && !(path.size() > node.segments().size()
+                  && path.subList(0, node.segments().size()).equals(node.segments()))) continue;
+          String displayName = principal.displayName().toLowerCase(Locale.ROOT);
+          if (terms.stream().allMatch(displayName::contains))
+            result.add(resources.resolve(actor, path));
         }
-        if (matches) result.add(candidate);
       }
     } else if (is(root, DAV, "acl-principal-prop-set")) {
       requireDepthZero(request);
@@ -137,6 +136,7 @@ final class DavPrincipalReports {
 
   private ResponseEntity<byte[]> searchable(HttpServletRequest request, Element root) {
     requireDepthZero(request);
+    if (!scalarText(root).isBlank()) throw new DavException(400, null);
     var document = document();
     Element result = add(document, d("principal-search-property-set")),
         property = add(result, d("principal-search-property"));

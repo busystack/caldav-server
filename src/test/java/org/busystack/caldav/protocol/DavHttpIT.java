@@ -928,6 +928,83 @@ class DavHttpIT {
   }
 
   @Test
+  void revokingTheAuthenticatedWriterBeforePublicationRollsBackSharedPutAndPatch()
+      throws Exception {
+    String calendar = create("publication", "VEVENT");
+    String member = calendar + "event.ics";
+    String original = event("publication", "Original");
+    assertThat(send("PUT", member, original).statusCode()).isEqualTo(201);
+    assertThat(
+            send(
+                    "ACL",
+                    calendar,
+                    aclBody(
+                        aclGrant(
+                            bob,
+                            "<D:privilege><D:read/></D:privilege><D:privilege><D:write/></D:privilege>")))
+                .statusCode())
+        .isEqualTo(200);
+    String shared = "/calendars/" + bob + "/" + datedCollection("publication") + "/event.ics";
+    String token = currentCollectionToken(calendar);
+    String patch =
+        "<D:propertyupdate xmlns:D='DAV:' xmlns:X='urn:client'><D:set><D:prop><X:note>Must roll back</X:note></D:prop></D:set></D:propertyupdate>";
+    var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+    try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      for (String method : List.of("PUT", "PROPPATCH")) {
+        var credential =
+            accounts.issueDavCredential(bob, "in-flight", Instant.now().plusSeconds(3600));
+        String auth = basic("bob", credential.secret());
+        var pending =
+            transaction.execute(
+                status -> {
+                  org.busystack.caldav.storage.DavMutationLock.exclusive(jdbc);
+                  int pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                  var request =
+                      workers.submit(
+                          () ->
+                              sendAs(
+                                  method,
+                                  shared,
+                                  method.equals("PUT")
+                                      ? event("publication", "Must roll back")
+                                      : patch,
+                                  auth));
+                  // A waiter on our transaction has passed authentication and read its body.
+                  org.awaitility.Awaitility.await()
+                      .atMost(java.time.Duration.ofSeconds(30))
+                      .until(
+                          () ->
+                              jdbc.queryForObject(
+                                  "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE ?=ANY(pg_blocking_pids(pid)))",
+                                  Boolean.class,
+                                  pid));
+                  accounts.revokeDav(bob, credential.id());
+                  return request;
+                });
+        assertThat(pending.get(30, java.util.concurrent.TimeUnit.SECONDS).statusCode())
+            .isEqualTo(403);
+        assertThat(send("GET", member, "").body()).isEqualTo(original);
+        assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+        assertThat(
+                propertyStatus(
+                    send(
+                        "PROPFIND",
+                        member,
+                        propRequest("<X:note xmlns:X='urn:client'/>"),
+                        "Depth",
+                        "0"),
+                    "urn:client",
+                    "note"))
+            .isEqualTo(404);
+      }
+    }
+    assertThat(
+            sendAs("PUT", shared, event("publication", "Current credential"), bobAuth).statusCode())
+        .isEqualTo(204);
+    assertThat(send("GET", member, "").body()).contains("Current credential");
+  }
+
+  @Test
   void taggedDavConditionsCheckOtherResourcesWithoutAWindowForBlindWrites() throws Exception {
     String calendar = create("tagged", "VEVENT"),
         target = calendar + "target.ics",
@@ -941,6 +1018,20 @@ class DavHttpIT {
     send("PUT", gate, event("gate-uid", "Changed gate"));
     assertThat(
             send("PUT", target, event("target-uid", "Must not persist"), "If", condition)
+                .statusCode())
+        .isEqualTo(412);
+    String targetTag = send("GET", target, "").headers().firstValue("ETag").orElseThrow();
+    String alternative = "<https://calendar.example/team/dav" + target + "> ([" + targetTag + "])";
+    for (var lists : List.of(condition + " " + alternative, alternative + " " + condition)) {
+      assertThat(send("GET", target, "", "If", lists).statusCode()).isEqualTo(200);
+    }
+    assertThat(
+            send(
+                    "GET",
+                    target,
+                    "",
+                    "If",
+                    condition + " " + alternative.replace(targetTag, "\"stale\""))
                 .statusCode())
         .isEqualTo(412);
     assertThat(send("GET", target, "").body())
@@ -1019,6 +1110,120 @@ class DavHttpIT {
     assertThat(principalReportHrefs(principals))
         .containsExactly("https://calendar.example/team/dav/principals/" + alice + "/");
     assertThat(principalReportHrefs(send("REPORT", home, self, "Depth", "0"))).isEmpty();
+  }
+
+  @Test
+  void principalSearchAndPropertySelectionValidateCommandsBeforeEnumeration() throws Exception {
+    String find = "<D:propfind xmlns:D='DAV:' xmlns:X='urn:ext'>%s</D:propfind>";
+    for (String invalid :
+        List.of(
+            "<X:ignored><D:propname/></X:ignored>",
+            "<D:include/><D:allprop/>",
+            "<D:propname/><D:allprop/>")) {
+      assertThat(send("PROPFIND", home, find.formatted(invalid), "Depth", "0").statusCode())
+          .isEqualTo(400);
+    }
+    String search =
+        "<D:principal-property-search xmlns:D='DAV:' xmlns:X='urn:ext'><D:property-search>%s</D:property-search></D:principal-property-search>";
+    String prop = "<D:prop><D:displayname/></D:prop>";
+    String match = "<D:match>Al<X:ignored>WRONG</X:ignored>ice</D:match>";
+    for (String scope : List.of(home, "/principals/")) {
+      for (String invalid :
+          List.of(
+              prop, prop + match + match, match + prop, "<X:hint>" + prop + "</X:hint>" + match))
+        assertThat(send("REPORT", scope, search.formatted(invalid), "Depth", "0").statusCode())
+            .isEqualTo(400);
+      var valid =
+          send(
+              "REPORT",
+              scope,
+              search.formatted(prop + "<X:hint><D:match/></X:hint>" + match),
+              "Depth",
+              "0");
+      assertThat(valid.statusCode()).isEqualTo(207);
+      assertThat(principalReportHrefs(valid)).hasSize(scope.equals(home) ? 0 : 1);
+    }
+    String calendar = create("selector", "VEVENT");
+    String report = query("<C:comp-filter name='VEVENT'/>");
+    for (String invalid :
+        List.of(
+            "<C:comp name='VCALENDAR'><C:allcomp/><C:prop name='VERSION'/></C:comp>",
+            "<C:expand start='20260101T000000Z' end='20261231T000000Z'/><C:comp name='VCALENDAR'/>")) {
+      assertThat(
+              send(
+                      "REPORT",
+                      calendar,
+                      report.replace(
+                          "<C:calendar-data/>",
+                          "<C:calendar-data>" + invalid + "</C:calendar-data>"),
+                      "Depth",
+                      "1")
+                  .statusCode())
+          .isEqualTo(400);
+    }
+    String limit =
+        sync("", 1)
+            .replace(
+                "<D:limit>",
+                "<D:limit><X:hint xmlns:X='urn:ext'><D:nresults>0</D:nresults></X:hint>");
+    assertThat(send("REPORT", calendar, limit, "Depth", "0").statusCode()).isEqualTo(207);
+    assertThat(
+            send("REPORT", calendar, limit.replace("<D:nresults>1</D:nresults>", ""), "Depth", "0")
+                .statusCode())
+        .isEqualTo(400);
+  }
+
+  @Test
+  void principalAndCalendarLivePropertiesRespectAllpropAndExplicitInclude() throws Exception {
+    String principal = "/principals/" + alice + "/";
+    String metadata =
+        "<D:principal-URL/><D:alternate-URI-set/><D:group-membership/><D:principal-collection-set/>";
+    String find =
+        "<D:propfind xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:allprop/>%s</D:propfind>";
+    var defaults = send("PROPFIND", principal, find.formatted(""), "Depth", "0");
+    var explicit =
+        send(
+            "PROPFIND",
+            principal,
+            find.formatted("<D:include>" + metadata + "</D:include>"),
+            "Depth",
+            "0");
+    for (String name :
+        List.of(
+            "principal-URL", "alternate-URI-set", "group-membership", "principal-collection-set")) {
+      assertThat(xml(defaults).getElementsByTagNameNS(DavXml.DAV, name).getLength()).isZero();
+      assertThat(propertyStatus(explicit, DavXml.DAV, name)).isEqualTo(200);
+    }
+    String calendar = create("allprops", "VEVENT");
+    String patch =
+        "<D:propertyupdate xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:X='urn:ext'><D:set><D:prop><C:calendar-description xml:lang='fr'>Rendez-vous</C:calendar-description><X:description>Visible</X:description></D:prop></D:set></D:propertyupdate>";
+    assertThat(
+            propertyStatus(send("PROPPATCH", calendar, patch), DavXml.CAL, "calendar-description"))
+        .isEqualTo(200);
+    assertThat(send("PROPFIND", calendar, find.formatted(""), "Depth", "0").body())
+        .contains("Visible")
+        .doesNotContain("Rendez-vous");
+    assertThat(
+            send(
+                    "PROPFIND",
+                    calendar,
+                    find.formatted("<D:include><C:calendar-description/></D:include>"),
+                    "Depth",
+                    "0")
+                .body())
+        .contains("Rendez-vous", "xml:lang=\"fr\"", "Visible");
+  }
+
+  @Test
+  void duplicateIfFieldsCannotBecomeAdditionalAlternatives() throws Exception {
+    String calendar = create("duplicate-field", "VEVENT");
+    String target = calendar + "event.ics";
+    String content = event("duplicate", "Original");
+    String tag = send("PUT", target, content).headers().firstValue("ETag").orElseThrow();
+    String first = "([\"stale\"])", second = "([" + tag + "])";
+    assertThat(send("DELETE", target, "", "If", first, "If", second).statusCode()).isEqualTo(400);
+    assertThat(send("GET", target, "").body()).isEqualTo(content);
+    assertThat(send("GET", target, "", "If", first + " " + second).statusCode()).isEqualTo(200);
   }
 
   @Test
@@ -2843,6 +3048,138 @@ class DavHttpIT {
             sendAs("REPORT", shared, sync(text(fresh, DavXml.DAV, "sync-token"), 1), bobAuth)
                 .statusCode())
         .isEqualTo(401);
+  }
+
+  @Test
+  void recursiveRemovalReportsOnlyVisibleNonOwnedChildrenWithoutDeletingTheTarget()
+      throws Exception {
+    String calendar = create("owned", "VEVENT");
+    var acl = aclBody(aclGrant(bob, "<D:privilege><D:read/></D:privilege>"));
+    assertThat(send("ACL", calendar, acl).statusCode()).isEqualTo(200);
+    String root = "https://calendar.example/team/dav";
+    String mount = "/calendars/" + bob + "/container/";
+    String source = "/calendars/" + bob + "/empty/";
+    for (String path : List.of(mount, source)) {
+      assertThat(sendAs("MKCOL", path, "", bobAuth).statusCode()).isEqualTo(201);
+    }
+    // Exercise a nested legacy mount with a real effective grant. New grants default to the home.
+    assertThat(
+            jdbc.update(
+                "UPDATE dav_bindings SET path='container/shared' WHERE home_id=? AND collection_id IS NOT NULL",
+                bob))
+        .isOne();
+    for (String method : List.of("COPY", "MOVE", "DELETE")) {
+      var result =
+          method.equals("DELETE")
+              ? sendAs(method, mount, "", bobAuth)
+              : sendAs(method, source, "", bobAuth, "Destination", root + mount);
+      assertThat(result.statusCode()).isEqualTo(207);
+      assertThat(principalReportHrefs(result)).containsExactly(root + mount + "shared/");
+      assertThat(text(result, DavXml.DAV, "status")).isEqualTo("HTTP/1.1 403 Forbidden");
+      assertThat(result.body())
+          .contains("need-privileges", "write-acl")
+          .doesNotContain(alice.toString());
+      assertThat(sendAs("PROPFIND", mount + "shared/", "", bobAuth, "Depth", "0").statusCode())
+          .isEqualTo(207);
+      assertThat(sendAs("PROPFIND", source, "", bobAuth, "Depth", "0").statusCode()).isEqualTo(207);
+    }
+    assertThat(sendAs("DELETE", mount + "shared/", "", bobAuth).statusCode()).isEqualTo(403);
+  }
+
+  @Test
+  void transferOfLegacyOverBudgetResourcePropertiesFailsAtThatResource() throws Exception {
+    String calendar = create("legacy-budget", "VEVENT");
+    String member = calendar + "one.ics";
+    String content = event("legacy-budget", "Kept");
+    assertThat(send("PUT", member, content).statusCode()).isEqualTo(201);
+    UUID id = datedCollection("legacy-budget");
+    // Reproduce a pre-V11 property set on this test's disposable PostgreSQL instance.
+    jdbc.execute(
+        "ALTER TABLE dav_resource_properties DISABLE TRIGGER dav_resource_property_budget");
+    try {
+      jdbc.update(
+          "INSERT INTO dav_resource_properties(collection_id,resource_name,namespace,name,xml) SELECT ?,'one.ics','urn:old','p'||i,'<p'||i||' xmlns=\"urn:old\">'||repeat('a',63000)||'</p'||i||'>' FROM generate_series(1,17) i",
+          id);
+    } finally {
+      jdbc.execute(
+          "ALTER TABLE dav_resource_properties ENABLE TRIGGER dav_resource_property_budget");
+    }
+    String root = "https://calendar.example/team/dav";
+    String destination = home + "destination/";
+    assertThat(send("MKCOL", destination, "").statusCode()).isEqualTo(201);
+    assertThat(send("MKCOL", destination + "keep/", "").statusCode()).isEqualTo(201);
+    for (String method : List.of("COPY", "MOVE")) {
+      var result = send(method, calendar, "", "Destination", root + destination);
+      assertThat(result.statusCode()).isEqualTo(207);
+      assertThat(principalReportHrefs(result)).containsExactly(root + member);
+      assertThat(text(result, DavXml.DAV, "status")).isEqualTo("HTTP/1.1 507 Insufficient Storage");
+      assertThat(result.body()).contains("property-storage-limit");
+      assertThat(send("GET", member, "").body()).isEqualTo(content);
+      assertThat(send("PROPFIND", destination + "keep/", "", "Depth", "0").statusCode())
+          .isEqualTo(207);
+    }
+  }
+
+  @Test
+  void recursiveNamespaceFailuresIdentifyTheMemberAndPreserveBothTrees() throws Exception {
+    String root = "https://calendar.example/team/dav";
+    String source = home + "tree/";
+    assertThat(send("MKCOL", source, "").statusCode()).isEqualTo(201);
+    String calendar = source + DavPaths.encode("旅行 +%") + "/";
+    assertThat(send("MKCALENDAR", calendar, "").statusCode()).isEqualTo(201);
+    String body = event("transfer-member", "Source");
+    assertThat(send("PUT", calendar + "event.ics", body).statusCode()).isEqualTo(201);
+    String etag =
+        send("GET", calendar + "event.ics", "").headers().firstValue("ETag").orElseThrow();
+    String token =
+        text(
+            send("PROPFIND", calendar, propRequest("<D:sync-token/>"), "Depth", "0"),
+            DavXml.DAV,
+            "sync-token");
+
+    for (var segments :
+        List.of(
+            java.util.Collections.nCopies(16, "p"),
+            java.util.Collections.nCopies(3, "会".repeat(70)))) {
+      String parent = home;
+      for (String segment : segments) {
+        parent += DavPaths.encode(segment) + "/";
+        assertThat(send("MKCOL", parent, "").statusCode()).isEqualTo(201);
+      }
+      String target = parent + "existing/";
+      assertThat(send("MKCOL", target, "").statusCode()).isEqualTo(201);
+      assertThat(send("MKCOL", target + "marker/", "").statusCode()).isEqualTo(201);
+      for (String method : List.of("COPY", "MOVE")) {
+        var result = send(method, source, "", "Destination", root + target, "Overwrite", "T");
+        assertThat(result.statusCode()).isEqualTo(207);
+        assertThat(principalReportHrefs(result)).containsExactly(root + calendar);
+        assertThat(text(result, DavXml.DAV, "status")).isEqualTo("HTTP/1.1 409 Conflict");
+        assertThat(
+                xml(result)
+                    .getElementsByTagNameNS("urn:busystack:params:xml:ns:dav", "namespace-limit")
+                    .getLength())
+            .isOne();
+        assertThat(result.body()).doesNotContain("HTTP/1.1 424", "Failed Dependency");
+        assertThat(send("PROPFIND", target + "marker/", "", "Depth", "0").statusCode())
+            .isEqualTo(207);
+        var original = send("GET", calendar + "event.ics", "");
+        assertThat(original.body()).isEqualTo(body);
+        assertThat(original.headers().firstValue("ETag")).contains(etag);
+        assertThat(
+                text(
+                    send("PROPFIND", calendar, propRequest("<D:sync-token/>"), "Depth", "0"),
+                    DavXml.DAV,
+                    "sync-token"))
+            .isEqualTo(token);
+        assertThat(
+                send(method, calendar, "", "Destination", root + target + "marker/").statusCode())
+            .isEqualTo(400);
+      }
+      assertThat(send("COPY", source, "", "Destination", root + target, "Depth", "0").statusCode())
+          .isEqualTo(204);
+      assertThat(send("PROPFIND", target + "marker/", "", "Depth", "0").statusCode())
+          .isEqualTo(404);
+    }
   }
 
   @Test

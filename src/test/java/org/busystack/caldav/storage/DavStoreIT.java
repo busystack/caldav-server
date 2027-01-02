@@ -601,7 +601,15 @@ class DavStoreIT {
             () ->
                 store.transfer(
                     owner, owner, "tree", owner, target, true, true, WriteCondition.none()))
-        .isInstanceOfAny(IllegalArgumentException.class, StoreException.class);
+        .isInstanceOfSatisfying(
+            DavStore.MemberValidationFailure.class,
+            failure -> {
+              assertThat(failure.kind()).isEqualTo(DavStore.MemberValidationFailure.Kind.NAMESPACE);
+              assertThat(failure.path())
+                  .containsExactly("calendars", owner.toString(), "tree", "calendar");
+              assertThat(failure.collection()).isTrue();
+              assertThat(failure).hasCauseInstanceOf(IllegalArgumentException.class);
+            });
     assertThat(store.resolve(owner, owner, "tree/calendar").collection().id()).isEqualTo(child);
     assertThat(store.resolve(owner, owner, target).binding().displayName()).isEqualTo("Existing");
     assertThat(calendars.currentSyncToken(owner, child)).isEqualTo(before);

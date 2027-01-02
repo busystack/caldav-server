@@ -114,3 +114,21 @@ than member data rejection, full ACL privilege and principal coverage,
 and iCalendar extension data beyond the exercised fixtures.
 [RFC 4791 updates](https://www.rfc-editor.org/info/rfc4791/)
 and [RFC 5545 updates](https://www.rfc-editor.org/info/rfc5545/).
+
+### RFC 10051 errata follow-up on 2 January 2027
+
+The [RFC Editor listing](https://errata.rfc-editor.org/search/?rfc_number=10051)
+returned four **Reported** entries. None had Verified status. The published
+[RFC](https://www.rfc-editor.org/rfc/rfc10051.html) remains the basis for
+implementation.
+
+| Record | Section | Disposition |
+|---|---|---|
+| 9250 | 13.1 | Whitespace in the DTD declaration does not affect the emitted XML. Keep one CLIENT child on homes and VTODO collections. |
+| 9251 | 12.1 | Treat the leading space in the example as inconsistent with the URI grammar in §10.2. Do not trim stored values to make them valid. |
+| 9252 | 7.4 | Require a six-digit clock in DTSTAMP. The example has an extra digit. |
+| 9253 | 9.1 | Preserve unknown ATTENDEE parameters, including REASON, as extension data. A registered REASON property belongs in PARTICIPANT or VSTATUS. Do not synthesize a property from the parameter. |
+
+See `Rfc10051TaskTest`, `TaskStatusMetadataTest`, `ParticipantInterchangeTest`
+and `DavHttpIT.taskModeDiscoveryProtectionAndAtomicRejection` for the associated
+behavior. The record status above is independent of the test results.

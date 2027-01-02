@@ -76,12 +76,17 @@ final class CalendarQueryXml {
   }
 
   private static List<Element> ordered(Element parent, String... names) {
+    return ordered(parent, true, names);
+  }
+
+  private static List<Element> ordered(Element parent, boolean filter, String... names) {
     var order = List.of(names);
     var commands = children(parent, CAL, names);
     int previous = -1;
     for (var command : commands) {
       int position = order.indexOf(name(command).getLocalPart());
-      if (position < previous) throw new DavException(403, c("valid-filter"));
+      if (position < previous)
+        throw filter ? new DavException(403, c("valid-filter")) : new DavException(400, null);
       previous = position;
     }
     return commands;
@@ -117,6 +122,7 @@ final class CalendarQueryXml {
             && !node.getAttribute("content-type").equalsIgnoreCase("text/calendar")
         || node.hasAttribute("version") && !node.getAttribute("version").equals("2.0"))
       throw new DavException(403, c("supported-calendar-data"));
+    ordered(node, false, "comp", "expand", "limit-recurrence-set", "limit-freebusy-set");
     Element component = child(node, CAL, "comp"),
         expand = child(node, CAL, "expand"),
         limit = child(node, CAL, "limit-recurrence-set"),
@@ -136,7 +142,7 @@ final class CalendarQueryXml {
     List<CalendarDataProjection.ComponentSelection> components = new ArrayList<>();
     boolean allProps = child(node, CAL, "allprop") != null,
         allComps = child(node, CAL, "allcomp") != null;
-    for (Element child : children(node, CAL, "prop", "comp", "allprop", "allcomp")) {
+    for (Element child : ordered(node, false, "allprop", "prop", "allcomp", "comp")) {
       if (is(child, CAL, "prop")) {
         String novalue = child.getAttribute("novalue");
         if (!novalue.isEmpty() && !novalue.equals("yes") && !novalue.equals("no"))

@@ -25,12 +25,15 @@ import org.busystack.caldav.calendar.query.QueryLimits;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.account.AccountService;
 import org.busystack.dav.config.DeploymentProperties;
 import org.busystack.dav.http.HttpDateValues;
 import org.busystack.dav.protocol.DavException;
 import org.busystack.dav.protocol.DavIf;
+import org.busystack.dav.security.CurrentClient;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
 import org.springframework.stereotype.Controller;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -42,6 +45,8 @@ import org.w3c.dom.Element;
 @Controller
 final class DavController {
   private final java.util.concurrent.Semaphore workSlots = new java.util.concurrent.Semaphore(4);
+  private final AccountService accounts;
+  private final OpaqueTokenIntrospector introspector;
   private final DavStore store;
   private final CalendarStore calendars;
   private final DavResources resources;
@@ -53,6 +58,8 @@ final class DavController {
   private final org.busystack.caldav.config.DavCompatibilityProperties compatibility;
 
   DavController(
+      AccountService accounts,
+      OpaqueTokenIntrospector introspector,
       DavStore store,
       CalendarStore calendars,
       DavResources resources,
@@ -61,6 +68,8 @@ final class DavController {
       PlatformTransactionManager transactions,
       org.springframework.jdbc.core.JdbcTemplate jdbc,
       org.busystack.caldav.config.DavCompatibilityProperties compatibility) {
+    this.accounts = accounts;
+    this.introspector = introspector;
     this.store = store;
     this.calendars = calendars;
     this.resources = resources;
@@ -168,7 +177,23 @@ final class DavController {
               default -> methodNotAllowed(actor, parts, null);
             };
           };
-      return (mutating ? mutation : snapshot).execute(status -> handler.get());
+      if (!mutating) return snapshot.execute(status -> handler.get());
+      return mutation.execute(
+          status -> {
+            var response = handler.get();
+            // The original grant may have expired or been revoked during body upload or lock
+            // acquisition. Recheck the authenticated actor, even for successful 207 writes.
+            if (response.getStatusCode().is2xxSuccessful()) {
+              if (jdbc.queryForList(
+                          "SELECT id FROM public.accounts WHERE id=? AND enabled FOR SHARE",
+                          UUID.class,
+                          actor)
+                      .isEmpty()
+                  || !CurrentClient.current(authentication, actor, jdbc, introspector)
+                  || !accounts.isClientAccessCurrent(actor)) throw new DavException(403, null);
+            }
+            return response;
+          });
     } catch (DavException ex) {
       if (ex.status() == 405)
         return methodNotAllowed(actor, paths.parse(request.getRequestURI()), ex.condition());
@@ -217,12 +242,7 @@ final class DavController {
             413, new QName("urn:busystack:params:xml:ns:dav", "calendar-complexity-limit"));
       return queryError(ex);
     } catch (DavStore.MemberValidationFailure ex) {
-      var document = document();
-      var item = add(add(document, d("multistatus")), d("response"));
-      text(item, d("href"), paths.href(ex.path(), false));
-      text(item, d("status"), DavProperties.status(403));
-      DavErrors.append(item, calendarCondition(ex.reason()), null, null);
-      return xml(207, document);
+      return memberError(ex);
     } catch (org.busystack.caldav.calendar.CalendarValidationException ex) {
       return error(403, calendarCondition(ex.reason()));
     } catch (org.springframework.dao.QueryTimeoutException
@@ -247,7 +267,8 @@ final class DavController {
   private void evaluateIf(UUID actor, HttpServletRequest request) {
     var values = java.util.Collections.list(request.getHeaders("If"));
     if (values.isEmpty()) return;
-    DavIf condition = DavIf.parse(String.join(" ", values), request.getRequestURI(), paths::parse);
+    if (values.size() != 1) throw new DavException(400, null);
+    DavIf condition = DavIf.parse(values.getFirst(), request.getRequestURI(), paths::parse);
     if (!condition.matchesStates(
         parts -> {
           try {
@@ -1081,6 +1102,27 @@ final class DavController {
     var error = add(document, d("error"));
     text(add(error, c("no-uid-conflict")), d("href"), paths.href(path, false));
     return xml(403, document);
+  }
+
+  private ResponseEntity<byte[]> memberError(DavStore.MemberValidationFailure failure) {
+    var document = document();
+    var item = add(add(document, d("multistatus")), d("response"));
+    String href = paths.href(failure.path(), failure.collection());
+    text(item, d("href"), href);
+    String application = "urn:busystack:params:xml:ns:dav";
+    var error =
+        switch (failure.kind()) {
+          case CALENDAR -> new DavException(403, calendarCondition(failure.reason()));
+          case NAMESPACE -> new DavException(409, new QName(application, "namespace-limit"));
+          case PROPERTY_BUDGET ->
+              new DavException(507, new QName(application, "property-storage-limit"));
+          case COMPLEXITY ->
+              new DavException(413, new QName(application, "calendar-complexity-limit"));
+          case OWNER -> new DavException(403, d("need-privileges"), href, d("write-acl"));
+        };
+    text(item, d("status"), DavProperties.status(error.status()));
+    DavErrors.append(item, error.condition(), error.failingHref(), error.requiredPrivilege());
+    return xml(207, document);
   }
 
   private static QName calendarCondition(

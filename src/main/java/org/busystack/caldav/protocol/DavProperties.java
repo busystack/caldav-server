@@ -81,12 +81,19 @@ final class DavProperties {
 
   static Requested requested(Element root) {
     if (root == null) return new Requested(true, false, Map.of());
+    boolean propfind = is(root, DAV, "propfind");
+    boolean choices =
+        propfind || is(root, CAL, "calendar-query") || is(root, CAL, "calendar-multiget");
     Element prop = child(root, DAV, "prop"),
-        all = child(root, DAV, "allprop"),
-        names = child(root, DAV, "propname"),
-        include = child(root, DAV, "include");
-    if ((prop != null ? 1 : 0) + (all != null ? 1 : 0) + (names != null ? 1 : 0) > 1
-        || include != null && all == null) throw new DavException(400, null);
+        all = choices ? child(root, DAV, "allprop") : null,
+        names = choices ? child(root, DAV, "propname") : null,
+        include = propfind ? child(root, DAV, "include") : null;
+    int count = (prop != null ? 1 : 0) + (all != null ? 1 : 0) + (names != null ? 1 : 0);
+    if (count > 1
+        || propfind && count == 0
+        || include != null
+            && (all == null || children(root, DAV, "include", "allprop").getFirst() != all))
+      throw new DavException(400, null);
     Map<QName, Element> selection = new LinkedHashMap<>();
     if (prop != null)
       for (Element p : children(prop)) {
@@ -133,6 +140,11 @@ final class DavProperties {
                 c("calendar-home-set"),
                 c("max-resource-size"),
                 d("supported-report-set"),
+                d("principal-collection-set"),
+                d("principal-URL"),
+                d("alternate-URI-set"),
+                d("group-member-set"),
+                d("group-membership"),
                 d("acl"),
                 d("sync-token"),
                 d("owner"),
@@ -142,7 +154,10 @@ final class DavProperties {
                 d("acl-restrictions"),
                 d("inherited-acl-set")));
       names.addAll(requested.names() ? deadNames(actor, node) : dead.keySet());
-      if (requested.all()) names.remove(c("calendar-timezone"));
+      if (requested.all()) {
+        names.remove(c("calendar-timezone"));
+        names.remove(c("calendar-description"));
+      }
     }
     names.addAll(requested.properties().keySet());
     Map<Integer, List<Element>> statuses = new LinkedHashMap<>();
@@ -555,6 +570,7 @@ final class DavProperties {
           case 403 -> "Forbidden";
           case 404 -> "Not Found";
           case 409 -> "Conflict";
+          case 413 -> "Content Too Large";
           case 424 -> "Failed Dependency";
           case 507 -> "Insufficient Storage";
           default -> "Error";

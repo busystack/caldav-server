@@ -144,3 +144,32 @@ unchanged and keep the copy destination absent. Run
 `scripts/verify-identity-upgrade.sh` in the dependency audit environment.
 The fixture uses loopback HTTP between isolated local processes. The
 separate packaged browser, protocol and recovery suites exercise HTTPS.
+
+## Recursive transfers, property selection and mutation authorization
+
+The [focused requirements matrix](requirements.tsv) links these cases
+to their assertions. The run's verification reports identify the source and
+resolved common JAR. This table alone does not establish a candidate pass.
+
+- For [COPY and MOVE](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.8.3)
+  the transaction preflights the tree before overwriting the destination.
+  A failed descendant produces a 207 response naming its existing member URL.
+  This identifies the source even when the resulting path would be too long
+  to serve. For an overwritten descendant the URL names the destination.
+  A namespace conflict returns 409 with `namespace-limit`, an oversized legacy
+  property set returns 507 with `property-storage-limit`, and a calendar
+  complexity limit returns 413 with `calendar-complexity-limit`. These three
+  conditions use `urn:busystack:params:xml:ns:dav`. Calendar validity and
+  missing privileges keep their protocol conditions. No synthetic dependency
+  statuses are added. BusyStack deliberately rolls the entire operation back
+  to preserve calendar identity, prior destinations and synchronization
+  history instead of attempting partial success on independent siblings.
+- [DAV property selection](https://www.rfc-editor.org/rfc/rfc4918.html#section-14.20)
+  distinguishes a missing PROPFIND body from a supplied body lacking a
+  selector. Principal metadata and calendar descriptions remain individually
+  requestable through prop and allprop/include. Command extensions never
+  supply missing required children.
+- A successful mutation undergoes a final check of the authenticated actor,
+  the original credential or local grant, and external sign-in freshness
+  inside the transaction. A failed check rolls back the write, including
+  PROPPATCH writes with a 207 response.
