@@ -32,7 +32,7 @@ public final class CalendarConstraints {
         String language =
             property
                 .getParameter(Parameter.LANGUAGE)
-                .map(parameter -> Locale.forLanguageTag(parameter.getValue()).toLanguageTag())
+                .map(parameter -> CalendarLanguage.identity(parameter.getValue()))
                 .orElse("und");
         if (!languages.add(language)) invalid();
       }

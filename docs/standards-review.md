@@ -60,9 +60,15 @@ RFC5545’s [information page](https://www.rfc-editor.org/info/rfc5545/) lists R
 Recheck the linked primary inventories when updating this contract or its libraries. Current test results, the optional SHA-256 Digest profile and explicit sync-Depth compatibility decisions remain explicit in the conformance matrix; no claim of literal compliance with every historical HTTP/WebDAV provision is made.
 
 Known RSVP values are checked before model construction so invalid booleans cannot
-be coerced into FALSE. LANGUAGE values are checked for BCP47 syntax through the
-supported JDK Locale.Builder API, including valid private-use and grandfathered
-forms. Validation does not rewrite accepted source spelling or query parameters.
+be coerced into FALSE. LANGUAGE validation follows [RFC 5646 §2](https://www.rfc-editor.org/rfc/rfc5646.html#section-2).
+CalendarLanguage checks BCP 47 syntax using Locale.Builder with a temporary
+syntax-only stand-in for numeric extension singletons. Admission checks the
+original extension keys, repeated variants and extended language positions.
+It keeps private-use and grandfathered forms and preserves input spelling.
+It does not require a particular dated snapshot of the IANA subtag registry.
+Calendar query matching uses ASCII case folding or an octet comparison.
+An omitted collation or the identifier `default` selects ASCII case folding.
+Empty collation names and wildcards fail the supported-collation precondition.
 
 ### Calendar identities, relationships and participation
 

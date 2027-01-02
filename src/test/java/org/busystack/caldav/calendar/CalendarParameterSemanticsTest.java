@@ -19,6 +19,27 @@ class CalendarParameterSemanticsTest {
   }
 
   @Test
+  void omittedAndDefaultCollationsUseOnlyAsciiCaseFoldingAndEmptyNamesAreUnsupported() {
+    for (String choice : java.util.Arrays.asList(null, "default", "i;ascii-casemap")) {
+      assertThat(new TextMatch("aBc", choice, false).matches("PréABC")).isTrue();
+      assertThat(new TextMatch("é", choice, false).matches("É")).isFalse();
+      assertThat(new TextMatch("", choice, false).matches("")).isTrue();
+      assertThat(new TextMatch("", choice, true).matches("value")).isFalse();
+    }
+    assertThat(new TextMatch("abc", "i;octet", false).matches("ABC")).isFalse();
+    assertThat(new TextMatch("é", "i;octet", false).matches("e\u0301")).isFalse();
+    for (String unsupported : List.of("", " ", "i;*", "*", "i;unicode-casemap"))
+      assertThatThrownBy(() -> new TextMatch("x", unsupported, false))
+          .isInstanceOfSatisfying(
+              org.busystack.caldav.calendar.query.QueryException.class,
+              e ->
+                  assertThat(e.kind())
+                      .isEqualTo(
+                          org.busystack.caldav.calendar.query.QueryException.Kind
+                              .UNSUPPORTED_COLLATION));
+  }
+
+  @Test
   void caretEscapesAreDecodedOnceFromLeftToRight() {
     var p = parsed("CN=^^n;X-UNKNOWN=^N");
     assertThat(

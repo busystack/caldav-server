@@ -34,6 +34,56 @@ class CalendarMetadataRulesTest {
   }
 
   @Test
+  void repeatedVariantsAndExtensionSingletonsAreRejectedAtEveryLanguagePosition() {
+    for (String tag :
+        List.of("de-1996-1996", "sl-rozaj-ROZAJ", "en-A-foo-a-bar", "en-7-twice-7-again")) {
+      rejects("NAME;LANGUAGE=" + tag + ":Title\r\n", "VEVENT", "");
+      for (String kind : List.of("VEVENT", "VTODO", "VJOURNAL")) {
+        String field = "SUMMARY;LANGUAGE=" + tag + ":Value\r\n";
+        rejects("", kind, field);
+        assertThat(CalendarContent.parse(object("", kind, field), kind).uid()).isEqualTo("sample");
+      }
+      rejects(
+          "",
+          "VEVENT",
+          "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION;LANGUAGE="
+              + tag
+              + ":Message\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n");
+    }
+  }
+
+  @Test
+  void grandfatheredAndPrivateLanguageTagsRemainSeparateFromVariantChecks() {
+    accepts("NAME;LANGUAGE=en:Title\r\nNAME;LANGUAGE=en-2-extra:Alternate\r\n", "VEVENT", "");
+    rejects(
+        "NAME;LANGUAGE=en-2-extra:Title\r\nNAME;LANGUAGE=EN-2-EXTRA:Duplicate\r\n", "VEVENT", "");
+    for (String tag :
+        List.of(
+            "de-1996",
+            "sl-rozaj-biske",
+            "en-a-foo-b-foo-x-a-a",
+            "en-a-bbb-x-a-ccc",
+            "x-private-private",
+            "i-klingon",
+            "zh-min-nan",
+            "sgn-BE-FR",
+            "en-GB-oed",
+            "zh-cmn-Hans-CN",
+            "en-2-repeat-repeat")) {
+      accepts(
+          "NAME;LANGUAGE=" + tag + ":Title\r\n",
+          "VEVENT",
+          "DESCRIPTION;LANGUAGE=" + tag + ":Value\r\n");
+    }
+  }
+
+  @Test
+  void extensionLanguageCodesCannotOverrideThePrimarySubtagGrammar() {
+    rejects("", "VEVENT", "SUMMARY;LANGUAGE=zh-cmn-yue:Value\r\n");
+    rejects("", "VEVENT", "SUMMARY;LANGUAGE=abcd-cmn:Value\r\n");
+  }
+
+  @Test
   void reportedTaskExamplesFollowThePublishedUriAndUtcGrammar() {
     // RFC 10051 reports 9251 and 9252 are examples. The URI and UTC rules remain normative.
     String state = "STATUS:FAILED\r\nBEGIN:VSTATUS\r\nSTATUS:FAILED\r\n";

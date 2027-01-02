@@ -66,6 +66,8 @@ public final class CalendarContent {
   /** Apply admission rules only to new writes, including server-side copies. */
   public static Parsed forStorage(byte[] bytes, String supportedComponent) {
     var parsed = parse(bytes, supportedComponent);
+    for (var property : parsed.calendar().getProperties())
+      CalendarLanguage.checkAdmission(property);
     for (var component : parsed.calendar().getComponents()) validateStoredLinks(component);
     for (var task : parsed.calendar().getComponents(Component.VTODO))
       for (var property : task.getProperties("TASK-MODE"))
@@ -79,6 +81,7 @@ public final class CalendarContent {
   // to historical objects that used unqualified links or a general URI as a delegate.
   private static void validateStoredLinks(Component component) {
     for (var property : component.getProperties()) {
+      CalendarLanguage.checkAdmission(property);
       // RFC 5545 §3.2.18. The calendar user may use a different address scheme.
       var delegate = property.getParameter("SENT-BY");
       if (delegate.isPresent()
