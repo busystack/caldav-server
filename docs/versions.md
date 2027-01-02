@@ -49,7 +49,7 @@ Residual qualification on 2026-10-29 found HIGH [CVE-2026-111497](https://ubuntu
 
 The current official Temurin image includes `apt` and `libapt-pkg7.0` at Ubuntu's fixed 3.2.1ubuntu0.1 version. The application, CI installer and optional Keycloak fixture take Java from this same digest. The Java executable SHA-256 is `119be7dc09c11c805f4face21d268d4b05f807a56d5c6fca1956fc35f6d2c35b`. [Ubuntu security notice USN-8996-1](https://ubuntu.com/security/notices/USN-8996-1)
 
-The [runtime Dockerfile](../Dockerfile) pins 33 binary package versions
+The runtime `Dockerfile` in the source repository pins 33 binary package versions
 from the signed Ubuntu Resolute repositories. The maintenance set covers
 the C runtime, locale and account utilities, binutils, C++ support,
 [OpenSSL](https://ubuntu.com/security/notices/USN-9466-1),
