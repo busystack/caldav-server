@@ -470,6 +470,7 @@ class DavPropertyBoundsIT {
           java.util.Set.of());
     }
     var barrier = new java.util.concurrent.CyclicBarrier(2);
+    // Both snapshots must reach the barrier even on a single-worker common pool.
     var futures = new java.util.ArrayList<java.util.concurrent.CompletableFuture<String>>();
     for (int i = 0; i < 2; i++) {
       String prefix = "tx" + i;
@@ -505,7 +506,8 @@ class DavPropertyBoundsIT {
                         && "40001".equals(sql.getSQLState())) return "40001";
                   throw failure;
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     }
     assertThat(futures.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsExactlyInAnyOrder("committed", "40001");
