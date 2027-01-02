@@ -36,6 +36,9 @@ class Checkpoint:
             'X-RESTORE-PRESERVED;X-ORIGIN=independent:opaque client data\r\nEND:VTODO\r\nEND:VCALENDAR\r\n').encode()
 
     def request(self, path, method='GET', headers=None, body=None):
+        # Space correctness probes below the proxy budget, including on fast CI runners.
+        # A 429 still fails the original assertion. The capacity workload runs independently.
+        time.sleep(0.04)
         request = urllib.request.Request(self.base + path, method=method, headers=headers or {}, data=body)
         try:
             response = tls.opener(self.ca, NoRedirect).open(request, timeout=20)
