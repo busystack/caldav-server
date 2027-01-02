@@ -436,6 +436,7 @@ def main():
                     elif line == "READY_DISABLE":
                         username = oidc.INTERNAL_USERNAME if args.oidc else "browseradmin"
                         operations.sql(environment, "UPDATE accounts SET enabled=false WHERE username='" + username + "';")
+                        assert operations.sql(environment, "SELECT count(*) FROM accounts WHERE NOT enabled AND username='" + username + "';") == "1"
                         browser.stdin.write(b"DISABLED\n")
                         browser.stdin.flush()
             selector.close()

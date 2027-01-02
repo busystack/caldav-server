@@ -2,13 +2,13 @@
   "version": "0.2.1",
   "status": "passed",
   "qualificationKind": "real-desktop-editors-over-trusted-https",
-  "recordedAt": "2027-01-02T03:11:03.729675+00:00",
-  "runtimeVerificationCommit": "75efa2389a2682cb49dc8699e96163163ed3a381",
-  "jarSha256": "a2f1357f489ed2d12cd2416352834b924639c6c8086cd2d5e634c68487867d64",
-  "localTestedImageId": "sha256:60e5004821700e99897cd2aeb3ee45e1e22ada5d0d88576839e83ff8e1ae6c78",
-  "imageConfigDigest": "sha256:5b8651f83c8db8ffaf2bcdeba04cb8ccb6be34c5286bacb709c78d2b7e7b51ba",
+  "recordedAt": "2027-01-02T08:10:40.084142+00:00",
+  "runtimeVerificationCommit": "e3577ad6733ec02fe52b5d51c63b6867a4ef8e38",
+  "jarSha256": "ac1dac87fd328eb4c451a2844e80786662cb8eb82b19ac3383cf917a22f911cb",
+  "localTestedImageId": "sha256:7555e71fca534167a41a828ff7f4ef8d2cf6d21597a24df79cd99641bcb3dc86",
+  "imageConfigDigest": "sha256:424f98e0974596eccdcea4150e5eaab282536b8dc797a0547057bf32c98b3f1f",
   "runtimeInputs": {
-    "Dockerfile": "33da06851f429eebade073fc6d6b76f0b5ace9c4a6ce6645559c73deaa110480",
+    "Dockerfile": "aa5fd4964b10be8cb4c1e57b8425735251f9b4f9933f8ee6a829fe610cfc52e5",
     "compose.yaml": "1e34d7ee066e2e77500294b436ff433644cd4cdb1d7ea7b657f208cafe2f014d"
   },
   "clients": {
@@ -27,7 +27,7 @@
         "Create a task in the editor, complete it through the native provider and verify the stored status",
         "Delete the series and task through the native provider and verify empty collections"
       ],
-      "evidenceSha256": "d8181e4c1b00051c57f45c222f5968b203b645c1c072962fabb4350846881af7"
+      "evidenceSha256": "f18606ad02d56cdaa144af1e2a5a77b1364469fa3a74aebb308055717a44ad61"
     },
     "thunderbird-explicit-vancouver": {
       "status": "passed",
@@ -44,7 +44,7 @@
         "Create a task in the editor, complete it through the native provider and verify the stored status",
         "Delete the series and task through the native provider and verify empty collections"
       ],
-      "evidenceSha256": "d23852b44501f0f60a6f0ec8a9c360a29b0af8d4daec2bd1be0e39a7dc7f064f"
+      "evidenceSha256": "9c58f0b9a188b6df358d623a6eab2c41de1e22b5586f60f424787b0c62277c5c"
     },
     "thunderbird-explicit-berlin": {
       "status": "passed",
@@ -61,7 +61,7 @@
         "Create a task in the editor, complete it through the native provider and verify the stored status",
         "Delete the series and task through the native provider and verify empty collections"
       ],
-      "evidenceSha256": "1605f14a6eca8c53cd75fd776f61cee3bc9603ec1c9cd3153f04110ddb33261c"
+      "evidenceSha256": "76bd0d43c9efaa015caa42849c48267de51b0d7a92025410925aacd6cf5c7977"
     },
     "gnome-vancouver": {
       "status": "passed",
@@ -77,7 +77,7 @@
         "Delete the entire series in the editor, verify HTTP 404 and unchanged ETags of both other event resources"
       ],
       "wizardEvidenceSha256": "d928f38f08ba8dea5e8a098ec8744d284ce24a8440636a09cd2459a440a92e3e",
-      "editorEvidenceSha256": "0ef8e0538afdb390b80162a442cc6b1de8437c1c666c9ce3dcb166b505ee714e"
+      "editorEvidenceSha256": "b1fa9fb41b465b758cd4d67891ffe8923e4f6c62d30775d2cbd4a4bd5e3c2ead"
     }
   },
   "limitations": [

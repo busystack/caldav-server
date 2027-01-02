@@ -152,9 +152,19 @@ try {
   await verifyPasskey(page,base);
   await openCollection(page,base,collectionName);
   console.log('PERSISTED_PASSKEY_AFTER_RESTART_PASSED');
+  // A paced stylesheet or favicon can otherwise invalidate the session before the
+  // navigation under test. Finish the page and detach it without changing contexts.
+  await page.waitForLoadState('networkidle');
+  const activeCookie = async () => (await context.cookies(base)).find(cookie => cookie.name === '__Host-CalDAV')?.value;
+  const beforeDisable = await activeCookie();
+  assert.ok(beforeDisable, 'Authenticated session missing at disable boundary');
+  privateValues.push(beforeDisable);
+  await page.goto('about:blank');
   console.log('READY_DISABLE');
   await waitFor('DISABLED');
+  assert.ok(await activeCookie() === beforeDisable, 'Session changed before first disabled request');
   const disabled = await page.goto(base + '/');
+  assert.ok(!disabled.request().redirectedFrom(), 'The disabled session must receive a direct denial');
   assert.equal(disabled.status(), 403);
   // Existing sessions and independent passkey authentication must both reject disabled users.
   await page.goto(base + '/login');
