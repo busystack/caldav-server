@@ -60,7 +60,9 @@ final class DavPrincipalReports {
             || !is(clause.getFirst(), DAV, "prop")
             || !is(clause.getLast(), DAV, "match")) throw new DavException(400, null);
         var names = children(clause.getFirst());
-        String match = pcdata(clause.getLast());
+        // As in PrincipalDirectory, ignore unrecognized extensions as whole subtrees
+        // (RFC 3744 §10). Descendant text is never part of the search expression.
+        String match = scalarText(clause.getLast());
         if (names.isEmpty() || !scalarText(clause.getFirst()).isBlank() || match.length() > 8192)
           throw new DavException(400, null);
         searchable &= names.stream().allMatch(p -> is(p, DAV, "displayname"));
