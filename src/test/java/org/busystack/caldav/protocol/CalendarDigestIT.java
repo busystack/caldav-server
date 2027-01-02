@@ -57,11 +57,20 @@ class CalendarDigestIT {
     var credential = credentials.issue(id, "Reader app", Instant.now().plusSeconds(900));
     var url = "https://127.0.0.1:" + port + "/team/dav/calendars/" + id + "/";
     assertThat(propfind(url, credential)).isEqualTo("207");
+    assertThat(exchange(url, credential, "OPTIONS", "%{http_code} %{header_json}"))
+        .startsWith("200 ")
+        .contains("access-control", "calendar-access", "1, 3")
+        .doesNotContain("sync-collection", "LOCK");
     accounts.revokeDav(id, credential.id());
     assertThat(propfind(url, credential)).isEqualTo("401");
   }
 
   private String propfind(String url, DigestCredentials.Issued issued) throws Exception {
+    return exchange(url, issued, "PROPFIND", "%{http_code}");
+  }
+
+  private String exchange(String url, DigestCredentials.Issued issued, String method, String output)
+      throws Exception {
     Path ca = Path.of(URI.create(TestTls.instance().keyStore())).resolveSibling("ca.pem");
     var process =
         new ProcessBuilder(
@@ -76,13 +85,13 @@ class CalendarDigestIT {
                 "15",
                 "--silent",
                 "--request",
-                "PROPFIND",
+                method,
                 "--header",
                 "Depth: 0",
                 "--output",
                 "/dev/null",
                 "--write-out",
-                "%{http_code}",
+                output,
                 url)
             .start();
     try (var stdin = process.getOutputStream()) {

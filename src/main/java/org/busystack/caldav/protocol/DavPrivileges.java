@@ -38,15 +38,15 @@ final class DavPrivileges {
     privileges.add(
         new Privilege(d("read"), "Read calendar data and permitted properties", false, reads));
     if (writableCalendarNamespace(kind)) {
-      List<Privilege> writes = new ArrayList<>();
-      if (kind == DavNode.Kind.RESOURCE)
-        writes.add(leaf(d("write-content"), "Modify calendar resource data", true));
-      if (kind != DavNode.Kind.HOME)
-        writes.add(leaf(d("write-properties"), "Modify writable properties", true));
-      if (kind != DavNode.Kind.RESOURCE) {
-        writes.add(leaf(d("bind"), "Add collection members", true));
-        writes.add(leaf(d("unbind"), "Remove collection members", true));
-      }
+      // RFC 3744 §§3.9–3.12 define the aggregate even when a contained operation
+      // does not apply to the target. Membership rights on non-collections are ignored.
+      // Keeping these four abstract prevents granting them independently.
+      List<Privilege> writes =
+          List.of(
+              leaf(d("bind"), "Add members to a collection", true),
+              leaf(d("unbind"), "Remove members from a collection", true),
+              leaf(d("write-properties"), "Modify writable properties", true),
+              leaf(d("write-content"), "Modify calendar object data", true));
       privileges.add(
           new Privilege(
               d("write"), "Modify supported content or collection members", false, writes));

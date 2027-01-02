@@ -36,7 +36,8 @@ final class DavPrincipalReports {
 
   ResponseEntity<byte[]> report(
       UUID actor, DavNode node, HttpServletRequest request, Element root) {
-    if (is(root, DAV, "principal-search-property-set")) return searchable(request, root);
+    if (!scalarText(root).isBlank()) throw new DavException(400, null);
+    if (is(root, DAV, "principal-search-property-set")) return searchable(request);
     if (is(root, DAV, "expand-property")) return expand(actor, node, request, root);
     List<DavNode> result = new ArrayList<>();
     if (is(root, DAV, "principal-property-search")) {
@@ -54,11 +55,12 @@ final class DavPrincipalReports {
       boolean searchable = true;
       for (Element search : searches) {
         var clause = children(search, DAV, "prop", "match");
-        if (clause.size() != 2
+        if (!scalarText(search).isBlank()
+            || clause.size() != 2
             || !is(clause.getFirst(), DAV, "prop")
             || !is(clause.getLast(), DAV, "match")) throw new DavException(400, null);
         var names = children(clause.getFirst());
-        String match = scalarText(clause.getLast());
+        String match = pcdata(clause.getLast());
         if (names.isEmpty() || !scalarText(clause.getFirst()).isBlank() || match.length() > 8192)
           throw new DavException(400, null);
         searchable &= names.stream().allMatch(p -> is(p, DAV, "displayname"));
@@ -114,7 +116,8 @@ final class DavPrincipalReports {
               && (candidate.principal().equals(actor)
                   || store.groupContains(actor, candidate.principal()))) result.add(candidate);
       } else {
-        if (children(principalProperty).size() != 1) throw new DavException(400, null);
+        if (children(principalProperty).size() != 1 || !scalarText(principalProperty).isBlank())
+          throw new DavException(400, null);
         QName property = name(children(principalProperty).getFirst());
         for (DavNode candidate : candidates) {
           if (candidate.segments().equals(node.segments())) continue;
@@ -145,9 +148,8 @@ final class DavPrincipalReports {
     return DavController.xml(207, document);
   }
 
-  private ResponseEntity<byte[]> searchable(HttpServletRequest request, Element root) {
+  private ResponseEntity<byte[]> searchable(HttpServletRequest request) {
     requireDepthZero(request);
-    if (!scalarText(root).isBlank()) throw new DavException(400, null);
     var document = document();
     Element result = add(document, d("principal-search-property-set")),
         property = add(result, d("principal-search-property"));
@@ -170,10 +172,16 @@ final class DavPrincipalReports {
 
   private Element expandedResponse(
       Element parent, UUID actor, DavNode node, List<Element> selectors, int depth) {
-    if (++expansionWork > 10000 || depth > 16)
-      throw new DavException(507, d("number-of-matches-within-limits"));
+    if (depth == 0) countExpansion(depth);
     Map<QName, Element> requested = new LinkedHashMap<>();
-    for (Element selector : selectors) requested.put(expansionName(selector), null);
+    Map<QName, List<Element>> nested = new LinkedHashMap<>();
+    for (Element selector : selectors) {
+      QName property = expansionName(selector);
+      requested.put(property, null);
+      nested
+          .computeIfAbsent(property, ignored -> new ArrayList<>())
+          .addAll(children(selector, DAV, "property"));
+    }
     Element response =
         properties.response(
             parent,
@@ -186,40 +194,52 @@ final class DavPrincipalReports {
         Element status = required(propstat, DAV, "status");
         if (!status.getTextContent().equals(DavProperties.status(200))) continue;
         for (Element property : children(required(propstat, DAV, "prop"))) {
-          Element selector =
-              selectors.stream()
-                  .filter(s -> expansionName(s).equals(name(property)))
-                  .findFirst()
-                  .orElse(null);
-          if (selector == null || children(selector, DAV, "property").isEmpty()) continue;
-          for (Element href : new ArrayList<>(children(property)))
-            if (is(href, DAV, "href")) {
-              String value = href.getTextContent();
-              property.removeChild(href);
-              try {
-                expandedResponse(
-                    property,
-                    actor,
-                    resources.resolveMember(actor, paths.parse(value)),
-                    children(selector, DAV, "property"),
-                    depth + 1);
-              } catch (DavException ex) {
-                if (ex.status() != 403 && ex.status() != 404) throw ex;
-                Element missing = add(property, d("response"));
-                text(missing, d("href"), value);
-                text(missing, d("status"), DavProperties.status(ex.status()));
-                if (ex.condition() != null)
-                  DavErrors.append(
-                      missing, ex.condition(), ex.failingHref(), ex.requiredPrivilege());
-              }
-            }
+          var next = nested.get(name(property));
+          if (next != null && !next.isEmpty()) expandLinks(property, actor, next, depth + 1);
         }
       }
     return response;
   }
 
+  private void countExpansion(int depth) {
+    if (++expansionWork > 10000 || depth > 16)
+      throw new DavException(507, d("number-of-matches-within-limits"));
+  }
+
+  // RFC 3253 §3.8 covers every href in the property, including ACE principals.
+  // Iterate the original children only. A generated response contains its own href.
+  private void expandLinks(Element parent, UUID actor, List<Element> selectors, int depth) {
+    for (Element child : children(parent)) {
+      if (!is(child, DAV, "href")) {
+        expandLinks(child, actor, selectors, depth);
+        continue;
+      }
+      countExpansion(depth);
+      String value = scalarText(child);
+      Element replacement;
+      try {
+        replacement =
+            expandedResponse(
+                parent,
+                actor,
+                resources.resolveMember(actor, paths.parse(value)),
+                selectors,
+                depth);
+      } catch (DavException ex) {
+        if (ex.status() != 403 && ex.status() != 404) throw ex;
+        replacement = add(parent, d("response"));
+        text(replacement, d("href"), value);
+        text(replacement, d("status"), DavProperties.status(ex.status()));
+        if (ex.condition() != null)
+          DavErrors.append(replacement, ex.condition(), ex.failingHref(), ex.requiredPrivilege());
+      }
+      parent.replaceChild(replacement, child);
+    }
+  }
+
   private static void validateExpansion(Element selector) {
     if (!is(selector, DAV, "property")
+        || !scalarText(selector).isBlank()
         || !selector.hasAttribute("name")
         || selector.getAttribute("name").isBlank()) throw new DavException(400, null);
     expansionName(selector);

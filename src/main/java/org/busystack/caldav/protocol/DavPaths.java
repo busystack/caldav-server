@@ -16,7 +16,17 @@ public final class DavPaths {
     rawPrefix = deployment.publicBaseUrl().getRawPath() + "/dav/";
   }
 
+  /** A Destination, tagged If URI or XML href is not the Request-URI (RFC 4918 §12.2). */
   public List<String> parse(String href) {
+    try {
+      return parseTarget(href);
+    } catch (DavException failure) {
+      if (failure.status() == 414) throw new DavException(400, null);
+      throw failure;
+    }
+  }
+
+  List<String> parseTarget(String href) {
     String path = DavUris.rawPath(href, deployment.publicBaseUrl());
     if (path.equals(rawPrefix.substring(0, rawPrefix.length() - 1))) return List.of();
     if (!path.startsWith(rawPrefix)) throw new DavException(403, null);

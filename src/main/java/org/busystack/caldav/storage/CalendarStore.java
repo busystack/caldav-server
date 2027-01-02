@@ -494,6 +494,7 @@ public class CalendarStore {
       UUID id;
       try {
         id = UUID.fromString(suffix.substring(5));
+        if (!suffix.equals("page:" + id)) invalidToken();
       } catch (IllegalArgumentException ex) {
         throw new StoreException(StoreException.Kind.INVALID_TOKEN);
       }
@@ -522,6 +523,7 @@ public class CalendarStore {
       if (suffix.isEmpty() || !suffix.chars().allMatch(ch -> ch >= '0' && ch <= '9'))
         invalidToken();
       after = Long.parseLong(suffix);
+      if (!Long.toString(after).equals(suffix)) invalidToken();
     } catch (NumberFormatException ex) {
       throw new StoreException(StoreException.Kind.INVALID_TOKEN);
     }

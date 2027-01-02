@@ -76,6 +76,12 @@ public final class DavXml {
     return org.busystack.dav.protocol.DavXml.children(parent, namespace, locals);
   }
 
+  /** DAV character data may not be extended with child elements (RFC 4918 §17). */
+  static String pcdata(Element element) {
+    if (!children(element).isEmpty()) throw new org.busystack.dav.protocol.DavException(400, null);
+    return scalarText(element);
+  }
+
   public static String scalarText(Element element) {
     return org.busystack.dav.protocol.DavXml.scalarText(element);
   }

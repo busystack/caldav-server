@@ -3,14 +3,41 @@ package org.busystack.caldav.storage;
 import java.time.Instant;
 import java.util.Set;
 
-/** HTTP conditions after protocol parsing; evaluation occurs under the mutation lock. */
+/** Evaluate application or HTTP preconditions only after authorization under the mutation lock. */
 public record WriteCondition(
     boolean createOnly,
     boolean mustExist,
     Set<String> matches,
     Set<String> excluded,
     Instant unmodifiedSince,
-    boolean emptyMatch) {
+    boolean emptyMatch,
+    HttpCheck http) {
+  @FunctionalInterface
+  public interface HttpCheck {
+    void verify(String etag, boolean exists, Instant modifiedAt);
+  }
+
+  public WriteCondition(
+      boolean createOnly,
+      boolean mustExist,
+      Set<String> matches,
+      Set<String> excluded,
+      Instant unmodifiedSince,
+      boolean emptyMatch) {
+    this(createOnly, mustExist, matches, excluded, unmodifiedSince, emptyMatch, null);
+  }
+
+  public static WriteCondition http(HttpCheck check) {
+    return new WriteCondition(
+        false, false, Set.of(), Set.of(), null, false, java.util.Objects.requireNonNull(check));
+  }
+
+  // The portal has an internal state check on a binding. A collection listing has
+  // no public entity tag, so that internal value must never satisfy HTTP If-Match.
+  void checkBinding(String tag) {
+    check(http == null ? tag : null, true);
+  }
+
   public WriteCondition {
     matches = Set.copyOf(matches);
     excluded = Set.copyOf(excluded);
@@ -57,6 +84,10 @@ public record WriteCondition(
   }
 
   public void check(String existing, boolean exists, Instant modifiedAt) {
+    if (http != null) {
+      http.verify(existing, exists, modifiedAt);
+      return;
+    }
     try {
       new org.busystack.dav.http.WriteCondition(
               createOnly, mustExist, matches, excluded, unmodifiedSince, emptyMatch)

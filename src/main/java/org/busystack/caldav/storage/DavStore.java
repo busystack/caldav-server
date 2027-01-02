@@ -751,11 +751,11 @@ public class DavStore {
     checkPath(path, false);
     lockHomes(home);
     Entry entry = resolve(actor, home, path);
-    condition.check(bindingEtag(entry), true);
     List<Binding> tree = tree(home, path);
     lockCollections(
         tree.stream().filter(Binding::calendar).map(Binding::collectionId).toArray(UUID[]::new));
     for (Binding binding : tree) requireRemoval(actor, path, binding);
+    condition.checkBinding(bindingEtag(entry));
     for (Binding binding : tree)
       if (binding.calendar())
         jdbc.update("DELETE FROM collections WHERE id=?", binding.collectionId());
@@ -920,12 +920,12 @@ public class DavStore {
     replaced.stream().filter(Binding::calendar).map(Binding::collectionId).forEach(ids::add);
     lockCollections(ids.toArray(UUID[]::new));
     source = resolve(actor, sourceHome, sourcePath);
-    condition.check(bindingEtag(source), true);
     for (Binding item : selected) {
       if (move) requireRemoval(actor, sourcePath, item);
       else if (item.calendar()) calendars.collection(actor, item.collectionId());
     }
     for (Binding item : replaced) requireRemoval(actor, destinationPath, item);
+    condition.checkBinding(bindingEtag(source));
     // Validate the entire resulting namespace before deleting an overwritten destination.
     for (Binding item : selected) {
       String target = destinationPath + item.path().substring(sourcePath.length());

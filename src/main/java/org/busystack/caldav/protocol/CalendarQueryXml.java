@@ -96,9 +96,9 @@ final class CalendarQueryXml {
     String negate = node.getAttribute("negate-condition");
     if (!negate.isEmpty() && !negate.equals("yes") && !negate.equals("no"))
       throw new DavException(403, c("valid-filter"));
-    if (scalarText(node).length() > 8192) throw new DavException(403, c("valid-filter"));
+    if (pcdata(node).length() > 8192) throw new DavException(403, c("valid-filter"));
     return new CalendarFilter.TextMatch(
-        scalarText(node),
+        pcdata(node),
         node.hasAttribute("collation") ? node.getAttribute("collation") : null,
         negate.equals("yes"));
   }

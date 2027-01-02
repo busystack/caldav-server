@@ -54,6 +54,8 @@ final class DavProperties {
   private static final List<String> COMMON =
       List.of(
           "resourcetype",
+          "getcontenttype",
+          "getcontentlength",
           "displayname",
           "owner",
           "group",
@@ -69,14 +71,30 @@ final class DavProperties {
   private final DavStore store;
   private final DavPaths paths;
   private final CalendarStore calendars;
+  private final DavResources resources;
 
   DavProperties(
       DavStore store,
       CalendarStore calendars,
+      DavResources resources,
       org.busystack.dav.config.DeploymentProperties deployment) {
     this.store = store;
     this.calendars = calendars;
+    this.resources = resources;
     this.paths = new DavPaths(deployment);
+  }
+
+  static String mediaType(DavNode node) {
+    return node.kind() == DavNode.Kind.RESOURCE
+        ? "text/calendar;charset=utf-8"
+        : "text/plain;charset=utf-8";
+  }
+
+  byte[] listing(UUID actor, DavNode node) {
+    StringBuilder text = new StringBuilder(displayName(actor, node)).append('\n');
+    for (DavNode child : resources.children(actor, node))
+      text.append(paths.href(child.segments(), child.trailingSlash())).append('\n');
+    return text.toString().getBytes(StandardCharsets.UTF_8);
   }
 
   static Requested requested(Element root) {
@@ -89,7 +107,10 @@ final class DavProperties {
         names = choices ? child(root, DAV, "propname") : null,
         include = propfind ? child(root, DAV, "include") : null;
     int count = (prop != null ? 1 : 0) + (all != null ? 1 : 0) + (names != null ? 1 : 0);
-    if (count > 1
+    if (!scalarText(root).isBlank()
+        || all != null && !scalarText(all).isBlank()
+        || names != null && !scalarText(names).isBlank()
+        || count > 1
         || propfind && count == 0
         || prop != null && !scalarText(prop).isBlank()
         || include != null && (all == null || !scalarText(include).isBlank()))
@@ -100,7 +121,11 @@ final class DavProperties {
         if (propfind && !scalarText(p).isBlank() || selection.put(name(p), p) != null)
           throw new DavException(400, null);
       }
-    if (include != null) for (Element p : children(include)) selection.put(name(p), p);
+    if (include != null)
+      for (Element p : children(include)) {
+        if (!scalarText(p).isBlank()) throw new DavException(400, null);
+        selection.put(name(p), p);
+      }
     Context context =
         is(root, CAL, "calendar-query")
                 || is(root, CAL, "calendar-multiget")
@@ -226,8 +251,6 @@ final class DavProperties {
     if (node.kind() == DavNode.Kind.RESOURCE) {
       names.add(d("getetag"));
       if (node.metadata().modifiedAt() != null) names.add(d("getlastmodified"));
-      names.add(d("getcontenttype"));
-      names.add(d("getcontentlength"));
     }
     if (node.kind() == DavNode.Kind.CALENDAR) {
       for (String local :
@@ -331,6 +354,15 @@ final class DavProperties {
       return value;
     }
     if (property.equals(d("displayname"))) return text(parent, property, displayName(actor, node));
+    if (property.equals(d("getcontenttype"))) return text(parent, property, mediaType(node));
+    if (property.equals(d("getcontentlength")))
+      return text(
+          parent,
+          property,
+          Long.toString(
+              node.kind() == DavNode.Kind.RESOURCE
+                  ? node.metadata().contentLength()
+                  : listing(actor, node).length));
     if (property.equals(d("current-user-principal")))
       return href(parent, property, principal(actor));
     if (property.equals(d("principal-collection-set")))
@@ -418,10 +450,6 @@ final class DavProperties {
             HttpDateValues.format(
                 org.busystack.caldav.storage.ModificationDates.effective(
                     node.metadata().modifiedAt(), java.time.Instant.now())));
-      if (property.equals(d("getcontenttype")))
-        return text(parent, property, "text/calendar; charset=utf-8");
-      if (property.equals(d("getcontentlength")))
-        return text(parent, property, Long.toString(node.metadata().contentLength()));
       if (property.equals(c("calendar-data"))) {
         CalendarStore.Resource resource = node.resource();
         if (resource == null) {

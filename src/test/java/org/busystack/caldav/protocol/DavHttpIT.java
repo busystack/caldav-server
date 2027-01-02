@@ -2463,6 +2463,82 @@ class DavHttpIT {
   }
 
   @Test
+  void collectionAliasesReferenceLengthAndObjectDepthRespectTheRequestTarget() throws Exception {
+    String prefix = "https://calendar.example/team/dav";
+    String alias = home + "slashless", calendar = alias + "/";
+    var created = send("MKCALENDAR", alias, "");
+    assertThat(created.statusCode()).isEqualTo(201);
+    assertThat(created.headers().firstValue("Content-Location")).contains(prefix + calendar);
+    var target = send("PROPFIND", alias, "", "Depth", "0");
+    assertThat(target.statusCode()).isEqualTo(207);
+    assertThat(target.headers().firstValue("Content-Location")).contains(prefix + calendar);
+    assertThat(text(target, "DAV:", "href")).isEqualTo(prefix + calendar);
+    var forbidden = sendAs("PROPFIND", alias, "", bobAuth, "Depth", "0");
+    assertThat(forbidden.statusCode()).isEqualTo(403);
+    assertThat(forbidden.headers().firstValue("Content-Location")).isEmpty();
+
+    String file = calendar + "a.ics", content = event("object-depth", "Object Depth");
+    assertThat(send("PUT", file, content).statusCode()).isEqualTo(201);
+    var resource = send("PROPFIND", file, "", "Depth", "1");
+    assertThat(resource.statusCode()).isEqualTo(207);
+    assertThat(resource.headers().firstValue("Content-Location")).isEmpty();
+    String other = create("depth-target", "VEVENT") + "a.ics";
+    assertThat(send("COPY", file, "", "Destination", prefix + other, "Depth", "1").statusCode())
+        .isEqualTo(201);
+    assertThat(
+            send("MOVE", other, "", "Destination", prefix + other + ".moved", "Depth", "0")
+                .statusCode())
+        .isEqualTo(201);
+    assertThat(send("GET", other + ".moved", "").body()).isEqualTo(content);
+    assertThat(
+            send("MOVE", alias, "", "Destination", prefix + home + "moved", "Depth", "0")
+                .statusCode())
+        .isEqualTo(400);
+
+    String deep = calendar + "d/".repeat(21) + "a.ics";
+    assertThat(send("GET", deep, "").statusCode()).isEqualTo(414);
+    assertThat(send("MOVE", file, "", "Destination", prefix + deep).statusCode()).isEqualTo(400);
+    String report =
+        "<C:calendar-multiget xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:prop><D:getetag/></D:prop><D:href>"
+            + prefix
+            + deep
+            + "</D:href></C:calendar-multiget>";
+    assertThat(send("REPORT", alias, report).statusCode()).isEqualTo(400);
+    assertThat(send("GET", file, "").body()).isEqualTo(content);
+  }
+
+  @Test
+  void aclReplacementPreconditionsPreserveThePreviousGrant() throws Exception {
+    String path = create("acl-restrictions", "VEVENT");
+    String read = aclGrant(bob, "<D:privilege><D:read/></D:privilege>");
+    assertThat(send("ACL", path, aclBody(read)).statusCode()).isEqualTo(200);
+    String explicit = propRequest("<D:acl/><D:sync-token/>");
+    var snapshot = send("PROPFIND", path, explicit, "Depth", "0");
+    assertThat(snapshot.statusCode()).isEqualTo(207);
+    assertThat(snapshot.body()).contains(bob.toString());
+    var cases =
+        java.util.Map.of(
+            "no-invert",
+                read.replace("<D:principal>", "<D:invert><D:principal>")
+                    .replace("</D:principal>", "</D:principal></D:invert>"),
+            "grant-only", read.replace("D:grant", "D:deny"),
+            "no-protected-ace-conflict", read.replace("</D:ace>", "<D:protected/></D:ace>"),
+            "no-inherited-ace-conflict",
+                read.replace(
+                    "</D:ace>",
+                    "<D:inherited><D:href>https://calendar.example/team/dav/</D:href></D:inherited></D:ace>"),
+            "not-supported-privilege", read.replace("<D:read/>", "<D:unknown-privilege/>"),
+            "no-abstract", read.replace("<D:read/>", "<D:write-content/>"),
+            "no-ace-conflict", read.replace("<D:read/>", "<D:write-acl/>"));
+    for (var rejected : cases.entrySet()) {
+      var denied = send("ACL", path, aclBody(rejected.getValue()));
+      assertThat(denied.statusCode()).as(rejected.getKey()).isEqualTo(403);
+      assertThat(DavXml.child(xml(denied), DavXml.DAV, rejected.getKey())).isNotNull();
+      assertThat(send("PROPFIND", path, explicit, "Depth", "0").body()).isEqualTo(snapshot.body());
+    }
+  }
+
+  @Test
   void multigetBoundsRepeatedResourceResolutionBeforeBuildingAnUnboundedResponse()
       throws Exception {
     String calendar = create("multiget-budget", "VEVENT"), resource = calendar + "large.ics";
@@ -2475,6 +2551,35 @@ class DavHttpIT {
         "<C:calendar-multiget xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:prop><D:getetag/></D:prop>"
             + href.repeat(34)
             + "</C:calendar-multiget>";
+    var repeated =
+        send("REPORT", calendar, report.replace("<D:getetag/>", "<D:getetag/><C:calendar-data/>"));
+    assertThat(repeated.statusCode()).isEqualTo(207);
+    assertThat(xml(repeated).getElementsByTagNameNS("DAV:", "response").getLength()).isEqualTo(1);
+    assertThat(text(repeated, DavXml.CAL, "calendar-data")).contains("UID:large-report");
+
+    String missing = href.replace("large.ics", "absent.ics");
+    var aliases =
+        send(
+            "REPORT",
+            calendar,
+            report.replace(
+                href.repeat(34),
+                href + href.replace("large.ics", "%6Carge.ics") + missing.repeat(2)));
+    assertThat(aliases.statusCode()).isEqualTo(207);
+    assertThat(xml(aliases).getElementsByTagNameNS("DAV:", "response").getLength()).isEqualTo(2);
+    assertThat(aliases.body()).contains("404 Not Found", "200 OK");
+
+    // Exercise the original 34 MiB response budget with 34 distinct resource URLs.
+    var unique = new StringBuilder(href);
+    for (int i = 1; i < 34; i++) {
+      String name = "large-" + i + ".ics";
+      assertThat(
+              send("PUT", calendar + name, content.replace("large-report", "large-report-" + i))
+                  .statusCode())
+          .isEqualTo(201);
+      unique.append(href.replace("large.ics", name));
+    }
+    report = report.replace(href.repeat(34), unique);
     var metadata = send("REPORT", calendar, report);
     assertThat(metadata.statusCode()).isEqualTo(207);
     assertThat(xml(metadata).getElementsByTagNameNS("DAV:", "getetag").getLength()).isEqualTo(34);
@@ -3547,6 +3652,41 @@ class DavHttpIT {
   }
 
   @Test
+  void scalarOnlyPropertiesAndCommandValuesRejectNestedMarkup() throws Exception {
+    String calendar = create("typed-markup", "VEVENT");
+    String before =
+        propRequest(
+            "<D:displayname/><C:calendar-description/><C:calendar-timezone/><D:sync-token/>");
+    var initial = send("PROPFIND", calendar, before, "Depth", "0");
+    for (String field : List.of("D:displayname", "C:calendar-description", "C:calendar-timezone")) {
+      String element = "<" + field + ">safe<X:extra>unexpected</X:extra></" + field + ">";
+      String patch =
+          "<D:propertyupdate xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:X='urn:test'><D:set><D:prop>"
+              + element
+              + "<X:sibling>must roll back</X:sibling></D:prop></D:set></D:propertyupdate>";
+      var denied = send("PROPPATCH", calendar, patch);
+      assertThat(denied.statusCode()).isEqualTo(207);
+      assertThat(denied.body()).contains("409 Conflict", "424 Failed Dependency");
+      assertThat(send("PROPFIND", calendar, before, "Depth", "0").body()).isEqualTo(initial.body());
+      String mk = patch.replace("D:propertyupdate", "C:mkcalendar");
+      assertThat(send("MKCALENDAR", home + "never-created/", mk).statusCode()).isEqualTo(409);
+      assertThat(send("GET", home + "never-created/", "").statusCode()).isEqualTo(404);
+    }
+    for (String field : List.of("sync-token", "sync-level", "nresults")) {
+      String report =
+          sync("", 2)
+              .replace("</D:" + field + ">", "<X:extra xmlns:X='urn:test'/></D:" + field + ">");
+      assertThat(report).contains("X:extra");
+      assertThat(send("REPORT", calendar, report).statusCode()).as(field).isEqualTo(400);
+    }
+    String href =
+        "<C:calendar-multiget xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:prop><D:getetag/></D:prop><D:href>/team/dav"
+            + calendar
+            + "<D:ignore/>missing.ics</D:href></C:calendar-multiget>";
+    assertThat(send("REPORT", calendar, href).statusCode()).isEqualTo(400);
+  }
+
+  @Test
   void commandExtensionsAreIgnoredAsWholeSubtreesWithoutLosingDeadXml() throws Exception {
     String calendar = create("xml-extensions", "VEVENT");
     send("PUT", calendar + "one.ics", event("xml-extensions", "One"));
@@ -3705,7 +3845,12 @@ class DavHttpIT {
             DavXml.DAV,
             "sync-token");
     for (String abstractName :
-        List.of("read-current-user-privilege-set", "write-properties", "bind", "unbind")) {
+        List.of(
+            "read-current-user-privilege-set",
+            "write-properties",
+            "write-content",
+            "bind",
+            "unbind")) {
       String element = "D:" + abstractName;
       var failure =
           send(
@@ -5091,5 +5236,511 @@ class DavHttpIT {
     }
     assertThat(((Number) admissionHistoryState(collection).get("revision")).longValue())
         .isEqualTo(((Number) state.get("revision")).longValue() + 1);
+  }
+
+  @Test
+  void aclHierarchyAndCapabilitiesMatchAllEightDavResourceKinds() throws Exception {
+    String calendar = create("tree", "VEVENT");
+    String item = calendar + "one.ics", folder = home + "tree-folder/";
+    String principal = "/principals/" + alice + "/";
+    assertThat(send("PUT", item, event("share-tree", "One")).statusCode()).isEqualTo(201);
+    assertThat(send("MKCOL", folder, "").statusCode()).isEqualTo(201);
+    String properties =
+        propRequest(
+            "<D:owner/><D:group/><D:acl/><D:acl-restrictions/><D:inherited-acl-set/><D:principal-collection-set/><D:supported-privilege-set/><D:current-user-privilege-set/><D:supported-report-set/>");
+    for (String path :
+        List.of("/", "/calendars/", "/principals/", principal, home, folder, calendar, item)) {
+      var response = send("PROPFIND", path, properties, "Depth", "0");
+      assertThat(response.statusCode()).isEqualTo(207);
+      for (String local :
+          List.of(
+              "owner",
+              "group",
+              "acl",
+              "acl-restrictions",
+              "inherited-acl-set",
+              "principal-collection-set",
+              "supported-privilege-set",
+              "current-user-privilege-set",
+              "supported-report-set"))
+        assertThat(propertyStatus(response, "DAV:", local)).as("%s %s", path, local).isEqualTo(200);
+      DavPrivilegeAssertions.check(
+          xml(response),
+          path.startsWith(home),
+          path.equals(principal),
+          path.equals(calendar),
+          "OWNER");
+      var options = send("OPTIONS", path, "");
+      var tokens = List.of(options.headers().firstValue("DAV").orElseThrow().split(", *"));
+      assertThat(tokens)
+          .contains("1", "3", "calendar-access", "access-control")
+          .doesNotContain("2");
+      assertThat(tokens.contains("sync-collection")).as(path).isEqualTo(path.equals(calendar));
+      assertThat(xml(response).getElementsByTagNameNS("DAV:", "sync-collection").getLength())
+          .isEqualTo(path.equals(calendar) ? 1 : 0);
+      assertThat(
+              List.of(options.headers().firstValue("Allow").orElseThrow().split(", *"))
+                  .contains("ACL"))
+          .isEqualTo(path.equals(calendar));
+    }
+    String admin = groupAdministrator().getName();
+    String adminAuth =
+        basic(
+            admin,
+            accounts
+                .issueDavCredential(
+                    accounts.find(admin).id(), "admin", Instant.now().plusSeconds(300))
+                .secret());
+    for (String method : List.of("OPTIONS", "GET", "PROPFIND"))
+      assertThat(sendAs(method, item, "", adminAuth).statusCode()).isEqualTo(403);
+    assertThat(sendAs("ACL", calendar, acl("READ"), adminAuth).statusCode()).isEqualTo(403);
+    assertThat(send("ACL", calendar, acl("WRITE")).statusCode()).isEqualTo(200);
+    String shared = "/calendars/" + bob + "/" + datedCollection("tree") + "/";
+    for (String permission : List.of("WRITE", "READ")) {
+      assertThat(send("ACL", calendar, acl(permission)).statusCode()).isEqualTo(200);
+      for (String path : List.of(shared, shared + "one.ics")) {
+        var response = sendAs("PROPFIND", path, properties, bobAuth, "Depth", "0");
+        DavPrivilegeAssertions.check(xml(response), true, false, path.equals(shared), permission);
+        assertThat(propertyStatus(response, "DAV:", "acl")).isEqualTo(403);
+      }
+      assertThat(sendAs("ACL", shared, aclBody(""), bobAuth).statusCode()).isEqualTo(403);
+      assertThat(
+              sendAs("PUT", shared + "one.ics", event("share-tree", permission), bobAuth)
+                  .statusCode())
+          .isEqualTo(permission.equals("WRITE") ? 204 : 403);
+    }
+    assertThat(send("GET", item, "").body()).isEqualTo(event("share-tree", "WRITE"));
+  }
+
+  @Test
+  void expandEveryHrefEvenInsideAcesAndKeepRequestedPropertiesInPlace() throws Exception {
+    String calendar = create("tree-expand", "VEVENT");
+    assertThat(send("ACL", calendar, acl("WRITE")).statusCode()).isEqualTo(200);
+    String request =
+        "<D:expand-property xmlns:D='DAV:'><D:property name='acl'><D:property name='displayname'/></D:property><D:property name='acl'><D:property name='principal-URL'/></D:property></D:expand-property>";
+    var expanded = send("REPORT", calendar, request);
+    assertThat(expanded.statusCode()).isEqualTo(207);
+    assertThat(text(expanded, "DAV:", "displayname")).isEqualTo("Bob Tasks");
+    assertThat(text(expanded, "DAV:", "principal-URL"))
+        .isEqualTo("https://calendar.example/team/dav/principals/" + bob + "/");
+    var aces = xml(expanded).getElementsByTagNameNS("DAV:", "ace");
+    assertThat(aces.getLength()).isEqualTo(2);
+    var recipient = DavXml.required((Element) aces.item(1), "DAV:", "principal");
+    assertThat(DavXml.child(recipient, "DAV:", "href")).isNull();
+    assertThat(DavXml.required(recipient, "DAV:", "response")).isNotNull();
+    String shared = "/calendars/" + bob + "/" + datedCollection("tree-expand") + "/";
+    var redacted = sendAs("REPORT", shared, request, bobAuth);
+    assertThat(redacted.statusCode()).isEqualTo(207);
+    assertThat(redacted.body())
+        .contains("403 Forbidden", "read-acl")
+        .doesNotContain("Bob Tasks", "<D:ace>");
+  }
+
+  @Test
+  void mixedAclAndPrincipalCommandsNeverReplaceGrants() throws Exception {
+    String calendar = create("grammar-atomic", "VEVENT");
+    assertThat(send("ACL", calendar, acl("WRITE")).statusCode()).isEqualTo(200);
+    String original =
+        send("PROPFIND", calendar, propRequest("<D:acl/><D:sync-token/>"), "Depth", "0").body();
+    for (String tag : List.of("acl", "ace", "principal", "grant", "privilege", "read")) {
+      String malformed =
+          acl("READ")
+              .replaceFirst(
+                  "<D:" + tag + "[^>]*>",
+                  tag.equals("read") ? "<D:read>invalid</D:read>" : "$0invalid");
+      assertThat(send("ACL", calendar, malformed).statusCode()).as(tag).isEqualTo(400);
+      assertThat(
+              send("PROPFIND", calendar, propRequest("<D:acl/><D:sync-token/>"), "Depth", "0")
+                  .body())
+          .isEqualTo(original);
+    }
+    for (String report :
+        List.of(
+            "<principal-match xmlns='DAV:'>invalid<self/></principal-match>",
+            "<principal-property-search xmlns='DAV:'><property-search>invalid<prop><displayname/></prop><match>alice</match></property-search></principal-property-search>",
+            "<acl-principal-prop-set xmlns='DAV:'>invalid<prop><displayname/></prop></acl-principal-prop-set>",
+            "<expand-property xmlns='DAV:'><property name='acl'>invalid</property></expand-property>"))
+      assertThat(send("REPORT", calendar, report).statusCode()).isEqualTo(400);
+  }
+
+  @Test
+  void recoveredAccountsCannotResumeTheirPreDisableSyncView() throws Exception {
+    String calendar = create("recovery-view", "VEVENT");
+    for (String n : List.of("a", "b"))
+      assertThat(send("PUT", calendar + n + ".ics", event("epoch-" + n, n)).statusCode())
+          .isEqualTo(201);
+    assertThat(send("ACL", calendar, acl("READ")).statusCode()).isEqualTo(200);
+    String shared = "/calendars/" + bob + "/" + datedCollection("recovery-view") + "/";
+    var prior =
+        List.of(
+            text(sendAs("REPORT", shared, sync("", 10), bobAuth), "DAV:", "sync-token"),
+            text(sendAs("REPORT", shared, sync("", 1), bobAuth), "DAV:", "sync-token"));
+    accounts.disable(bob);
+    accounts.recoverOffline("bob", "temporarily recovered with strong randomness");
+    String fresh =
+        basic(
+            "bob",
+            accounts.issueDavCredential(bob, "new", Instant.now().plusSeconds(300)).secret());
+    assertThat(sendAs("GET", shared + "a.ics", "", bobAuth).statusCode()).isEqualTo(401);
+    for (String token : prior) {
+      var stale = sendAs("REPORT", shared, sync(token, 10), fresh);
+      assertThat(stale.statusCode()).isEqualTo(403);
+      assertThat(stale.body()).contains("valid-sync-token").doesNotContain("getetag");
+    }
+    var restarted = sendAs("REPORT", shared, sync("", 10), fresh);
+    assertThat(restarted.statusCode()).isEqualTo(207);
+    assertThat(restarted.body()).contains("a.ics", "b.ics");
+  }
+
+  @Test
+  void orderedSyncFieldsAndOpaqueContinuationValuesAreRequired() throws Exception {
+    String calendar = create("sync-order", "VEVENT");
+    for (String n : List.of("a", "b"))
+      assertThat(send("PUT", calendar + n + ".ics", event("ordered-" + n, n)).statusCode())
+          .isEqualTo(201);
+    String token = "<D:sync-token></D:sync-token>";
+    String level = "<D:sync-level>1</D:sync-level>";
+    String limit = "<D:limit><D:nresults>1</D:nresults></D:limit>";
+    String prop = "<D:prop><D:getetag/></D:prop>";
+    for (String fields :
+        List.of(
+            level + token + prop,
+            token + limit + level + prop,
+            token + level + prop + limit,
+            token + level + level + prop,
+            token + token + level + prop,
+            token + level + limit + limit + prop,
+            token + level + prop + prop,
+            token + level,
+            token + prop,
+            level + prop,
+            "mixed" + token + level + prop,
+            token + level + limit.replace("<D:limit>", "<D:limit>mixed") + prop,
+            token + level + prop.replace("<D:prop>", "<D:prop>mixed"))) {
+      var invalid =
+          send(
+              "REPORT",
+              calendar,
+              "<D:sync-collection xmlns:D='DAV:'>" + fields + "</D:sync-collection>");
+      assertThat(invalid.statusCode()).as(fields).isEqualTo(400);
+    }
+    String ext = "<extension xmlns='urn:busy:test'><D:sync-level>2</D:sync-level></extension>";
+    var initial =
+        send(
+            "REPORT",
+            calendar,
+            sync("", 2).replace(level, ext + "<D:sync-level>infinite</D:sync-level>"));
+    assertThat(initial.statusCode()).isEqualTo(207);
+    String stable = text(initial, "DAV:", "sync-token");
+    String page = text(send("REPORT", calendar, sync("", 1)), "DAV:", "sync-token");
+    for (String alias :
+        List.of(
+            stable.substring(0, stable.lastIndexOf(':') + 1)
+                + "0"
+                + stable.substring(stable.lastIndexOf(':') + 1),
+            page.replace(":page:", ":page:0"))) {
+      var invalid = send("REPORT", calendar, sync(alias, 2));
+      assertThat(invalid.statusCode()).as(alias).isEqualTo(403);
+      assertThat(invalid.body()).contains("valid-sync-token");
+    }
+    for (String original : List.of(stable, page))
+      assertThat(send("REPORT", calendar, sync(original, 2)).statusCode()).isEqualTo(207);
+  }
+
+  @Test
+  void unsupportedRequestBodiesNeverPerformAnOperation() throws Exception {
+    String calendar = create("dav-body", "VEVENT"),
+        path = calendar + "one.ics",
+        destination = calendar + "two.ics";
+    String contents = event("body", "Untouched");
+    assertThat(send("PUT", path, contents).statusCode()).isEqualTo(201);
+    var before = send("PROPFIND", calendar, propRequest("<D:sync-token/>"), "Depth", "0");
+    for (String method : List.of("OPTIONS", "GET", "HEAD", "COPY", "MOVE", "DELETE")) {
+      var invalid =
+          send(
+              method,
+              path,
+              "<extension/>",
+              "Destination",
+              "https://calendar.example/team/dav" + destination);
+      assertThat(invalid.statusCode()).as(method).isEqualTo(415);
+      assertThat(send("GET", path, "").body()).isEqualTo(contents);
+      assertThat(send("GET", destination, "").statusCode()).isEqualTo(404);
+    }
+    var streamed =
+        request(path, aliceAuth)
+            .method(
+                "DELETE",
+                HttpRequest.BodyPublishers.ofInputStream(
+                    () -> new java.io.ByteArrayInputStream(new byte[] {32})))
+            .build();
+    assertThat(http.send(streamed, HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(415);
+    assertThat(send("PROPFIND", calendar, propRequest("<D:sync-token/>"), "Depth", "0").body())
+        .isEqualTo(before.body());
+    assertThat(send("GET", path, "").body()).isEqualTo(contents);
+  }
+
+  @Test
+  void permissionChecksPrecedeHttpAndDavConditionsEvenOnSharedResources() throws Exception {
+    String calendar = create("dav-conditions", "VEVENT"), path = calendar + "one.ics";
+    String contents = event("conditions", "Untouched");
+    assertThat(send("PUT", path, contents).statusCode()).isEqualTo(201);
+    assertThat(send("ACL", calendar, acl("READ")).statusCode()).isEqualTo(200);
+    String shared = "/calendars/" + bob + "/" + datedCollection("dav-conditions") + "/";
+    String patch =
+        "<propertyupdate xmlns='DAV:'><set><prop><v xmlns='urn:vendor'>changed</v></prop></set></propertyupdate>";
+    String stale = "\"never\"";
+    for (String key : List.of("If", "If-Match")) {
+      String value = key.equals("If") ? "([" + stale + "])" : stale;
+      for (String method :
+          List.of("GET", "OPTIONS", "PROPFIND", "PROPPATCH", "PUT", "DELETE", "ACL")) {
+        String target = method.equals("ACL") ? calendar : path;
+        String body =
+            switch (method) {
+              case "PROPPATCH" -> patch;
+              case "PUT" -> contents;
+              case "ACL" -> aclBody("");
+              default -> "";
+            };
+        assertThat(sendAs(method, target, body, bobAuth, key, value).statusCode())
+            .as("%s %s other home", key, method)
+            .isEqualTo(403);
+        assertThat(
+                sendAs(method, target.replace(calendar, shared), body, bobAuth, key, value)
+                    .statusCode())
+            .as("%s %s shared", key, method)
+            .isEqualTo(java.util.Set.of("GET", "OPTIONS", "PROPFIND").contains(method) ? 412 : 403);
+        assertThat(send(method, target, body, key, value).statusCode())
+            .as("%s %s owner", key, method)
+            .isEqualTo(412);
+      }
+    }
+    assertThat(sendAs("GET", shared + "one.ics", "", bobAuth).body()).isEqualTo(contents);
+    assertThat(send("PROPFIND", path, propRequest("<v xmlns='urn:vendor'/>"), "Depth", "0").body())
+        .contains("404 Not Found");
+  }
+
+  @Test
+  void commandMixedTextAndMalformedMediaNeverBecomePropertyValues() throws Exception {
+    String calendar = create("dav-xml", "VEVENT"), field = "<v xmlns='urn:vendor'/>";
+    String patch =
+        "<propertyupdate xmlns='DAV:'><set><prop>" + field + "</prop></set></propertyupdate>";
+    for (String tag : List.of("propertyupdate", "set", "prop")) {
+      String mixed = patch.replace("</" + tag + ">", "wrong</" + tag + ">");
+      assertThat(send("PROPPATCH", calendar, mixed).statusCode()).as(tag).isEqualTo(400);
+    }
+    String mk =
+        "<C:mkcalendar xmlns:C='urn:ietf:params:xml:ns:caldav' xmlns:D='DAV:'><D:set><D:prop/></D:set>bad</C:mkcalendar>";
+    assertThat(send("MKCALENDAR", home + "mixed/", mk).statusCode()).isEqualTo(400);
+    assertThat(send("GET", home + "mixed/", "").statusCode()).isEqualTo(404);
+    for (String invalid :
+        List.of(
+            "bad<propname/>",
+            "<propname>bad</propname>",
+            "<allprop>bad</allprop>",
+            "<allprop/><include><displayname>bad</displayname></include>"))
+      assertThat(
+              send(
+                      "PROPFIND",
+                      calendar,
+                      "<propfind xmlns='DAV:'>" + invalid + "</propfind>",
+                      "Depth",
+                      "0")
+                  .statusCode())
+          .as(invalid)
+          .isEqualTo(400);
+    for (String invalid : List.of("text/plain", "application/xml;charset=X-busystack-unknown")) {
+      assertThat(send("PROPPATCH", calendar, patch, "Content-Type", invalid).statusCode())
+          .as(invalid)
+          .isEqualTo(415);
+      assertThat(send("PROPFIND", calendar, propRequest(field), "Depth", "0").body())
+          .contains("404 Not Found");
+    }
+    // An internal UTF-8 declaration contradicting a UTF-16 BOM is malformed XML.
+    var inconsistent =
+        request(calendar, aliceAuth)
+            .header("Content-Type", "application/xml; charset=us-ascii")
+            .method(
+                "PROPPATCH",
+                HttpRequest.BodyPublishers.ofByteArray(
+                    ("<?xml version='1.0' encoding='UTF-8'?>" + patch)
+                        .getBytes(StandardCharsets.UTF_16)))
+            .build();
+    assertThat(http.send(inconsistent, HttpResponse.BodyHandlers.discarding()).statusCode())
+        .isEqualTo(400);
+    assertThat(send("PROPFIND", calendar, propRequest(field), "Depth", "0").body())
+        .contains("404 Not Found");
+    for (var charset : List.of(StandardCharsets.UTF_16, StandardCharsets.ISO_8859_1)) {
+      // BOM has precedence over the HTTP charset. With no BOM the HTTP charset
+      // has precedence over the in-band declaration.
+      String declaration = charset.equals(StandardCharsets.UTF_16) ? "UTF-16" : "UTF-8";
+      byte[] bytes =
+          ("<?xml version='1.0' encoding='"
+                  + declaration
+                  + "'?>"
+                  + patch.replace(field, "<v xmlns='urn:vendor'>café</v>"))
+              .getBytes(charset);
+      String media =
+          charset.equals(StandardCharsets.UTF_16)
+              ? "application/xml; charset=us-ascii"
+              : "text/xml; charset=iso-8859-1";
+      var valid =
+          request(calendar, aliceAuth)
+              .header("Content-Type", media)
+              .method("PROPPATCH", HttpRequest.BodyPublishers.ofByteArray(bytes))
+              .build();
+      assertThat(http.send(valid, HttpResponse.BodyHandlers.discarding()).statusCode())
+          .as(media)
+          .isEqualTo(207);
+      assertThat(
+              text(send("PROPFIND", calendar, propRequest(field), "Depth", "0"), "urn:vendor", "v"))
+          .isEqualTo("café");
+    }
+  }
+
+  @Test
+  void invalidTypedDataDoesNotAffectTheAuthoritativeCalendarOrShares() throws Exception {
+    String calendar = create("grammar-storage", "VEVENT"), member = calendar + "one.ics";
+    String original = event("unchanged", "Original");
+    UUID id = datedCollection("grammar-storage");
+    assertThat(send("PUT", member, original).statusCode()).isEqualTo(201);
+    assertThat(send("ACL", calendar, acl("READ")).statusCode()).isEqualTo(200);
+    String shared = "/calendars/" + bob + "/" + id + "/one.ics";
+    String properties = propRequest("<D:acl/><D:sync-token/>");
+    var before = send("PROPFIND", calendar, properties, "Depth", "0");
+    var state = admissionHistoryState(id);
+    String etag = send("GET", member, "").headers().firstValue("ETag").orElseThrow();
+    for (String bad :
+        List.of(
+            "DUE:20270101T110000Z",
+            "X-START;VALUE=DATE:20250229",
+            "X-CONTENT;VALUE=BINARY:AA==",
+            "TZNAME:wrong context",
+            "LINK;VALUE=URI:https://example.invalid",
+            "BEGIN:PARTICIPANT\r\nUID:person\r\nEND:PARTICIPANT")) {
+      String invalid = original.replace("END:VEVENT", bad + "\r\nEND:VEVENT");
+      for (String path : List.of(member, calendar + "new.ics")) {
+        var rejected =
+            send(
+                "PUT",
+                path,
+                invalid,
+                path.equals(member) ? "If-Match" : "If-None-Match",
+                path.equals(member) ? etag : "*");
+        assertThat(rejected.statusCode()).as(bad).isEqualTo(403);
+        assertThat(rejected.body()).as(bad).contains("valid-calendar-data");
+        assertThat(admissionHistoryState(id)).isEqualTo(state);
+        assertThat(send("PROPFIND", calendar, properties, "Depth", "0").body())
+            .isEqualTo(before.body());
+        var current = sendAs("GET", shared, "", bobAuth);
+        assertThat(current.body()).isEqualTo(original);
+        assertThat(current.headers().firstValue("ETag")).contains(etag);
+        assertThat(send("GET", calendar + "new.ics", "").statusCode()).isEqualTo(404);
+      }
+    }
+  }
+
+  @Test
+  void allGetRepresentationsExposeMatchingLengthAndMediaProperties() throws Exception {
+    String calendar = create("metadata-size", "VEVENT"), path = calendar + "one.ics";
+    assertThat(send("PUT", path, event("meta", "été ⛅")).statusCode()).isEqualTo(201);
+    assertThat(send("MKCOL", home + "新/", "").statusCode()).isEqualTo(201);
+    for (String current :
+        List.of(
+            "/",
+            "/principals/",
+            "/principals/" + alice + "/",
+            "/calendars/",
+            home,
+            home + "新/",
+            calendar,
+            path)) {
+      var get = send("GET", current, "");
+      assertThat(get.statusCode()).as(current).isEqualTo(200);
+      var head = send("HEAD", current, "");
+      assertThat(head.body()).isEmpty();
+      var prop =
+          send(
+              "PROPFIND",
+              current,
+              propRequest("<D:getcontentlength/><D:getcontenttype/>"),
+              "Depth",
+              "0");
+      var all = send("PROPFIND", current, "", "Depth", "0");
+      var names =
+          send("PROPFIND", current, "<propfind xmlns='DAV:'><propname/></propfind>", "Depth", "0");
+      for (String field : List.of("Content-Length", "Content-Type")) {
+        String key = field.equals("Content-Length") ? "getcontentlength" : "getcontenttype";
+        String header = get.headers().firstValue(field).orElseThrow();
+        assertThat(head.headers().firstValue(field)).contains(header);
+        if (field.equals("Content-Length"))
+          assertThat(Integer.parseInt(header))
+              .isEqualTo(get.body().getBytes(StandardCharsets.UTF_8).length);
+        assertThat(text(prop, "DAV:", key)).as(current).isEqualTo(header);
+        assertThat(text(all, "DAV:", key)).as(current).isEqualTo(header);
+        assertThat(propertyStatus(names, "DAV:", key)).as(current).isEqualTo(200);
+      }
+    }
+  }
+
+  @Test
+  void partialPutNeverReplacesContentOrCreatesAnIncompleteResource() throws Exception {
+    String calendar = create("partial-put", "VEVENT"), path = calendar + "one.ics";
+    String before = event("partial", "Before");
+    assertThat(send("PUT", path, before).statusCode()).isEqualTo(201);
+    var history = admissionHistoryState(datedCollection("partial-put"));
+    for (String target : List.of(path, calendar + "new.ics")) {
+      var attempt = send("PUT", target, event("partial", "After"), "Content-Range", "bytes 0-2/10");
+      assertThat(attempt.statusCode()).isEqualTo(400);
+      assertThat(send("GET", path, "").body()).isEqualTo(before);
+      assertThat(send("GET", calendar + "new.ics", "").statusCode()).isEqualTo(404);
+      assertThat(admissionHistoryState(datedCollection("partial-put"))).isEqualTo(history);
+    }
+  }
+
+  @Test
+  void pathFormHeadersAndCollectionConditionsObserveOnlyPublicValidators() throws Exception {
+    String calendar = create("class-three", "VEVENT"), path = calendar + "one.ics";
+    var put = send("PUT", path, event("three", "Initial"));
+    String etag = put.headers().firstValue("ETag").orElseThrow();
+    String state =
+        jdbc.queryForObject(
+            "SELECT '\"collection-'||generation||'-'||revision||'\"' FROM collections WHERE id=?",
+            String.class,
+            datedCollection("class-three"));
+    for (String method : List.of("DELETE", "COPY", "MOVE")) {
+      String destination = "/team/dav" + home + "target/";
+      var denied = send(method, calendar, "", "Destination", destination, "If-Match", state);
+      assertThat(denied.statusCode()).as(method).isEqualTo(412);
+      assertThat(send("GET", path, "").statusCode()).isEqualTo(200);
+      assertThat(send("GET", home + "target/", "").statusCode()).isEqualTo(404);
+    }
+    assertThat(send("MKCOL", home + "unsupported/", "<mkcol xmlns='DAV:'/>").statusCode())
+        .isEqualTo(415);
+    String other = create("target", "VEVENT"), target = other + "copy.ics";
+    String tagged = "</team/dav" + path + "> ([" + etag + "])";
+    var result =
+        send("COPY", path, "", "Destination", "/team/dav" + target, "If", tagged, "Overwrite", "F");
+    assertThat(result.statusCode()).isEqualTo(201);
+    assertThat(send("GET", target, "").body()).isEqualTo(event("three", "Initial"));
+    assertThat(
+            send(
+                    "COPY",
+                    path,
+                    "",
+                    "Destination",
+                    "/team/dav" + target,
+                    "If",
+                    tagged,
+                    "Overwrite",
+                    "F")
+                .statusCode())
+        .isEqualTo(412);
+    String old = "<propertybehavior xmlns='DAV:'><keepalive>*</keepalive></propertybehavior>";
+    assertThat(
+            send("MOVE", target, old, "Destination", "/team/dav" + other + "next.ics").statusCode())
+        .isEqualTo(415);
+    assertThat(send("GET", target, "").body()).isEqualTo(event("three", "Initial"));
   }
 }
