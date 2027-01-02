@@ -116,12 +116,34 @@ class InitializationIT {
     assertThat(wrong.body())
         .contains("Initialization code is unavailable", "fixture-admin")
         .doesNotContain(PASSWORD, "wrong-code");
-    var result =
+    var reused =
         http.request(
             browser,
             "/setup/administrator",
             "POST",
             SignedPasskeyClient.csrf(wrong.body()),
+            SignedPasskeyClient.form(
+                Map.of(
+                    "code",
+                    code,
+                    "username",
+                    "fixture-admin",
+                    "password",
+                    code,
+                    "confirmation",
+                    code)));
+    assertThat(reused.statusCode()).isEqualTo(400);
+    assertThat(reused.body())
+        .contains("different from the initialization code")
+        .doesNotContain(code);
+    assertThat(setup.available()).isTrue();
+    assertThat(accounts.find("fixture-admin")).isNull();
+    var result =
+        http.request(
+            browser,
+            "/setup/administrator",
+            "POST",
+            SignedPasskeyClient.csrf(reused.body()),
             SignedPasskeyClient.form(values));
     assertThat(result.statusCode()).isEqualTo(302);
     assertThat(result.headers().firstValue("Location").orElseThrow()).endsWith("/team/login");

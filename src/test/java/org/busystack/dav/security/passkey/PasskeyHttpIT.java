@@ -398,6 +398,14 @@ class PasskeyHttpIT {
     assertThat(consentLocation).contains("/team/oauth/consent?");
     var consent = transport.get(browser, transport.localPath(consentLocation));
     assertThat(consent.statusCode()).as(consent.body()).isEqualTo(200);
+    assertThat(consent.body())
+        .contains(
+            "Signed consent client",
+            "<code>signed-native</code>",
+            "read, create, change and delete",
+            "<span>10</span> minutes",
+            "30 days",
+            "/team/oauth-grants");
     String consentState = SignedPasskeyClient.query(consentLocation).get("state");
     String body =
         SignedPasskeyClient.form(
@@ -437,6 +445,37 @@ class PasskeyHttpIT {
     assertThat(issued.path("token_type").asString()).isEqualTo("Bearer");
     assertThat(issued.path("expires_in").asLong()).isPositive();
     String refresh = issued.path("refresh_token").asString();
+
+    // The same public ID and scope must still require a fresh decision. Even with
+    // an existing approval, denying this request must never return a new code.
+    assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization_consent", Integer.class))
+        .isEqualTo(1);
+    String anotherState = UUID.randomUUID().toString();
+    var another = transport.get(browser, "/oauth2/authorize?" + query.replace(state, anotherState));
+    assertThat(another.statusCode()).isEqualTo(302);
+    String anotherLocation = another.headers().firstValue("Location").orElseThrow();
+    assertThat(anotherLocation).contains("/team/oauth/consent?").doesNotContain("code=");
+    var prompt = transport.get(browser, transport.localPath(anotherLocation));
+    assertThat(prompt.statusCode()).isEqualTo(200);
+    String nextConsent = SignedPasskeyClient.query(anotherLocation).get("state");
+    assertThat(nextConsent).isNotEqualTo(consentState);
+    var declined =
+        transport.request(
+            browser,
+            "/oauth2/authorize",
+            "POST",
+            SignedPasskeyClient.csrf(prompt.body()),
+            SignedPasskeyClient.form(Map.of("client_id", "signed-native", "state", nextConsent)));
+    assertThat(declined.statusCode()).isEqualTo(302);
+    String denialLocation = declined.headers().firstValue("Location").orElseThrow();
+    assertThat(denialLocation).startsWith(CALLBACK + "?");
+    assertThat(SignedPasskeyClient.query(denialLocation))
+        .containsEntry("state", anotherState)
+        .containsEntry("error", "access_denied")
+        .doesNotContainKey("code");
+
+    // A denied second request leaves the previously authorized grant intact.
     var rotated =
         transport.request(
             transport.browser(),
