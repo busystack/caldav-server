@@ -186,6 +186,7 @@ class CalendarStoreIT {
 
   @Test
   void serializesCommitOrderWhileReportsUseCommittedSnapshots() throws Exception {
+    // The second transaction must run while the first holds the collection lock.
     var firstWritten = new CountDownLatch(1);
     var allowCommit = new CountDownLatch(1);
     var first =
@@ -203,10 +204,12 @@ class CalendarStoreIT {
                             Thread.currentThread().interrupt();
                             throw new AssertionError(ex);
                           }
-                        }));
+                        }),
+            Thread::startVirtualThread);
     assertThat(firstWritten.await(10, TimeUnit.SECONDS)).isTrue();
     var second =
-        CompletableFuture.supplyAsync(() -> put("two.ics", "two", WriteCondition.create()));
+        CompletableFuture.supplyAsync(
+            () -> put("two.ics", "two", WriteCondition.create()), Thread::startVirtualThread);
     try {
       org.awaitility.Awaitility.await()
           .atMost(Duration.ofSeconds(5))
@@ -262,8 +265,8 @@ class CalendarStoreIT {
             throw new AssertionError(ex);
           }
         };
-    var first = CompletableFuture.supplyAsync(create);
-    var second = CompletableFuture.supplyAsync(create);
+    var first = CompletableFuture.supplyAsync(create, Thread::startVirtualThread);
+    var second = CompletableFuture.supplyAsync(create, Thread::startVirtualThread);
     start.countDown();
     assertThat(java.util.List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
         .containsExactlyInAnyOrder("created", "PRECONDITION");

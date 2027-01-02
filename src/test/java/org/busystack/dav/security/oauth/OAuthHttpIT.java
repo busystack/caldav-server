@@ -540,8 +540,12 @@ class OAuthHttpIT {
     String refresh = issued.path("refresh_token").asString();
     CountDownLatch ready = new CountDownLatch(2);
     CountDownLatch start = new CountDownLatch(1);
-    var first = CompletableFuture.supplyAsync(() -> concurrentRefresh(refresh, ready, start));
-    var second = CompletableFuture.supplyAsync(() -> concurrentRefresh(refresh, ready, start));
+    var first =
+        CompletableFuture.supplyAsync(
+            () -> concurrentRefresh(refresh, ready, start), Thread::startVirtualThread);
+    var second =
+        CompletableFuture.supplyAsync(
+            () -> concurrentRefresh(refresh, ready, start), Thread::startVirtualThread);
     assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
     start.countDown();
     var a = first.get(15, TimeUnit.SECONDS);

@@ -102,7 +102,8 @@ class DavCredentialIT {
         .when(passwords)
         .matches(secret, legacy);
     var attempt =
-        CompletableFuture.supplyAsync(() -> accounts.verifyDav("dav-user", issued.secret()));
+        CompletableFuture.supplyAsync(
+            () -> accounts.verifyDav("dav-user", issued.secret()), Thread::startVirtualThread);
     try {
       assertThat(verified.await(10, TimeUnit.SECONDS)).isTrue();
       accounts.revokeDav(account, issued.id());

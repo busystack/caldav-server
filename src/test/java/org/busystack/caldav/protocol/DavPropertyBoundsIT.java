@@ -344,7 +344,8 @@ class DavPropertyBoundsIT {
                       .isEqualTo(org.busystack.caldav.storage.StoreException.Kind.LIMIT);
                   return false;
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     }
     assertThat(jobs.stream().filter(java.util.concurrent.CompletableFuture::join).count())
         .isEqualTo(2);
@@ -370,7 +371,8 @@ class DavPropertyBoundsIT {
                 } catch (Exception ex) {
                   throw new RuntimeException(ex);
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     assertThat(reads.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsOnly(207);
   }
@@ -432,7 +434,8 @@ class DavPropertyBoundsIT {
                 } catch (Exception ex) {
                   throw new RuntimeException(ex);
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     assertThat(reports.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsOnly(507);
     long peak =
