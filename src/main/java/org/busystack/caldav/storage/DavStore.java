@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.caldav.calendar.CalendarValidationException;
 import org.busystack.caldav.calendar.query.QueryException;
 import org.busystack.caldav.storage.DavStore.MemberValidationFailure.Kind;
@@ -244,6 +245,17 @@ public class DavStore {
   @Transactional
   public PutResult putResource(
       UUID actor, UUID collection, String name, byte[] content, WriteCondition condition) {
+    return putResource(actor, collection, name, content, condition, CalendarMedia.UNDECLARED);
+  }
+
+  @Transactional
+  public PutResult putResource(
+      UUID actor,
+      UUID collection,
+      String name,
+      byte[] content,
+      WriteCondition condition,
+      CalendarMedia media) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     if (content == null || content.length == 0)
       throw new org.busystack.caldav.calendar.CalendarValidationException(
@@ -252,7 +264,7 @@ public class DavStore {
     lockCollections(collection);
     requireWrite(actor, collection);
     var current = calendars.get(actor, collection, name);
-    var written = calendars.putAdmitted(actor, collection, name, null, content, condition);
+    var written = calendars.putAdmitted(actor, collection, name, null, content, condition, media);
     return new PutResult(written.resource(), current == null, written.transformed());
   }
 

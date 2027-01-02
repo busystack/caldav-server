@@ -4285,6 +4285,95 @@ class DavHttpIT {
   }
 
   @Test
+  void calendarMediaDeclarationsMustAgreeWithTheStoredModelBeforePublication() throws Exception {
+    String calendar = create("media-consistency", "VEVENT");
+    String path = calendar + "item.ics";
+    String original = event("media-consistency", "Original");
+    var created =
+        send(
+            "PUT",
+            path,
+            original,
+            "Content-Type",
+            "text/calendar; charset=us-ascii; component=\"vevent\"; x-example=\"a;method=REQUEST\"");
+    assertThat(created.statusCode()).isEqualTo(201);
+    String etag = created.headers().firstValue("ETag").orElseThrow();
+    String token = text(send("REPORT", calendar, sync("", 100)), DavXml.DAV, "sync-token");
+    for (String parameter :
+        List.of(
+            "method=REQUEST",
+            "MeThOd=\"PUBLISH\"",
+            "component=VTODO",
+            "component=VTODO;component=VEVENT",
+            "optinfo=\"bad value\"")) {
+      var rejected =
+          send(
+              "PUT",
+              path,
+              event("media-consistency", "Edited"),
+              "Content-Type",
+              "text/calendar;" + parameter,
+              "If-Match",
+              etag);
+      assertThat(rejected.statusCode()).as(parameter).isEqualTo(403);
+      assertThat(DavXml.child(xml(rejected), DavXml.CAL, "valid-calendar-data"))
+          .as(parameter)
+          .isNotNull();
+      var absent =
+          send(
+              "PUT",
+              calendar + "new.ics",
+              event("another", "New"),
+              "Content-Type",
+              "text/calendar;" + parameter,
+              "If-None-Match",
+              "*");
+      assertThat(absent.statusCode()).as(parameter).isEqualTo(403);
+      assertThat(DavXml.child(xml(absent), DavXml.CAL, "valid-calendar-data"))
+          .as(parameter)
+          .isNotNull();
+    }
+    var scheduled =
+        send(
+            "PUT",
+            path,
+            original.replace("BEGIN:VEVENT", "METHOD:PUBLISH\r\nBEGIN:VEVENT"),
+            "Content-Type",
+            "text/calendar; method=PUBLISH");
+    assertThat(scheduled.statusCode()).isEqualTo(403);
+    assertThat(DavXml.child(xml(scheduled), DavXml.CAL, "valid-calendar-object-resource"))
+        .isNotNull();
+    String zoned =
+        original
+            .replace(
+                "BEGIN:VEVENT\r\n",
+                "BEGIN:VTIMEZONE\r\nTZID:Custom/Zone\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0200\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\n")
+            .replace("DTSTART:20261027T100000Z", "DTSTART;TZID=Custom/Zone:20261027T100000")
+            .replace("DTEND:20261027T110000Z", "DTEND;TZID=Custom/Zone:20261027T110000");
+    assertThat(
+            send("PUT", path, zoned, "Content-Type", "text/calendar;component=VEVENT").statusCode())
+        .isEqualTo(403);
+    assertThat(send("GET", calendar + "new.ics", "").statusCode()).isEqualTo(404);
+    var unchanged = send("GET", path, "");
+    assertThat(unchanged.body()).isEqualTo(original);
+    assertThat(unchanged.headers().firstValue("ETag")).contains(etag);
+    assertThat(text(send("REPORT", calendar, sync("", 100)), DavXml.DAV, "sync-token"))
+        .isEqualTo(token);
+    assertThat(
+            send(
+                    "PUT",
+                    path,
+                    zoned,
+                    "Content-Type",
+                    "text/calendar;component=VTIMEZONE;component=VEVENT",
+                    "If-Match",
+                    etag)
+                .statusCode())
+        .isEqualTo(204);
+    assertThat(send("GET", path, "").body()).isEqualTo(zoned);
+  }
+
+  @Test
   void calendarObjectMediaAndMissingParentErrorsHaveNamedConditions() throws Exception {
     String calendar = create("calendar-media", "VEVENT");
     String resource = calendar + "item.ics";

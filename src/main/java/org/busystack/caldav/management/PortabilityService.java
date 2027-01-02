@@ -11,6 +11,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.busystack.caldav.calendar.CalendarInterchange;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
@@ -97,6 +98,20 @@ public class PortabilityService {
   public Report preview(
       Authentication auth, UUID destination, java.io.InputStream input, long expectedLength)
       throws IOException {
+    return preview(auth, destination, input, expectedLength, CalendarMedia.UNDECLARED);
+  }
+
+  @Transactional(
+      isolation = Isolation.REPEATABLE_READ,
+      timeout = CalendarInterchange.MAX_PROCESSING_SECONDS,
+      rollbackFor = IOException.class)
+  public Report preview(
+      Authentication auth,
+      UUID destination,
+      java.io.InputStream input,
+      long expectedLength,
+      CalendarMedia media)
+      throws IOException {
     long deadline =
         System.nanoTime()
             + java.util.concurrent.TimeUnit.SECONDS.toNanos(
@@ -119,6 +134,7 @@ public class PortabilityService {
             length += n;
             if (length > CalendarInterchange.MAX_FILE_BYTES || System.nanoTime() > deadline)
               throw new StoreException(StoreException.Kind.LIMIT);
+            media.checkBytes(buffer, n);
             source.update(buffer, 0, n);
             output.write(buffer, 0, n);
           }
@@ -126,6 +142,7 @@ public class PortabilityService {
         }
         List<ItemResult> results;
         try (var items = interchange.open(file.path(), index.path(), deadline)) {
+          items.checkMedia(media);
           results =
               classify(actor.id(), destination, items, collection.component(), false, resources);
         }

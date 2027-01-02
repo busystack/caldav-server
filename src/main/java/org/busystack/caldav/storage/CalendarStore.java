@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToLongFunction;
 import javax.xml.namespace.QName;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.caldav.xml.XmlCharacters;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -265,6 +266,19 @@ public class CalendarStore {
       String uid,
       byte[] content,
       WriteCondition condition) {
+    return putAdmitted(
+        actor, collectionId, name, uid, content, condition, CalendarMedia.UNDECLARED);
+  }
+
+  @Transactional
+  public WriteResult putAdmitted(
+      UUID actor,
+      UUID collectionId,
+      String name,
+      String uid,
+      byte[] content,
+      WriteCondition condition,
+      CalendarMedia media) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     checkName(name);
     if (content == null || content.length == 0)
@@ -276,6 +290,7 @@ public class CalendarStore {
     DavNamespace.resourceBindings(jdbc, collectionId, name);
     var accepted = admission.admit(content, c.component());
     var parsed = accepted.parsed();
+    media.check(parsed);
     if (uid != null && !parsed.uid().equals(uid))
       throw new IllegalArgumentException("UID index does not match the resource");
     uid = parsed.uid();

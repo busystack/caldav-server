@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.caldav.calendar.query.CalendarFreeBusy;
 import org.busystack.caldav.calendar.query.CalendarQuery;
 import org.busystack.caldav.calendar.query.FloatingTimezone;
@@ -448,13 +449,28 @@ final class DavController {
     if (parts.size() < 4 || request.getRequestURI().endsWith("/"))
       throw new DavException(409, null);
     if (request.getHeader("Content-Range") != null) throw new DavException(400, null);
-    checkCalendarMediaType(request.getContentType(), body);
+    if (java.util.Collections.list(request.getHeaders("Content-Type")).size() > 1)
+      throw new DavException(400, null);
+    CalendarMedia media;
+    try {
+      media = CalendarMedia.parse(request.getContentType());
+    } catch (org.busystack.caldav.calendar.CalendarValidationException ex) {
+      throw ex;
+    } catch (IllegalArgumentException ex) {
+      throw new DavException(403, c("supported-calendar-data"));
+    }
+    media.checkBytes(body, body.length);
     DavNode parent = calendarObjectParent(actor, parts);
     DavStore.PutResult result;
     try {
       result =
           store.putResource(
-              actor, parent.collectionId(), parts.getLast(), body, conditions(actor, request));
+              actor,
+              parent.collectionId(),
+              parts.getLast(),
+              body,
+              conditions(actor, request),
+              media);
     } catch (org.busystack.caldav.calendar.CalendarValidationException ex) {
       throw ex;
     } catch (IllegalArgumentException ex) {
@@ -466,27 +482,6 @@ final class DavController {
     // RFC 9110 §9.3.4: validators describe the stored representation, not transformed PUT bytes.
     if (!result.transformed()) response.eTag(result.resource().etag());
     return response.body(new byte[0]);
-  }
-
-  private static void checkCalendarMediaType(String header, byte[] body) {
-    if (header == null) return;
-    QName failure = c("supported-calendar-data");
-    try {
-      var type = org.springframework.http.MediaType.parseMediaType(header);
-      var version = type.getParameter("version");
-      var charset = type.getCharset();
-      if (!type.getType().equalsIgnoreCase("text")
-          || !type.getSubtype().equalsIgnoreCase("calendar")
-          || charset != null
-              && !Set.of(StandardCharsets.UTF_8, StandardCharsets.US_ASCII).contains(charset)
-          || version != null && !Set.of("2.0", "\"2.0\"").contains(version))
-        throw new DavException(403, failure);
-      if (StandardCharsets.US_ASCII.equals(charset))
-        for (byte octet : body)
-          if (octet < 0) throw new DavException(403, c("valid-calendar-data"));
-    } catch (IllegalArgumentException invalidMediaType) {
-      throw new DavException(403, failure);
-    }
   }
 
   private DavNode calendarObjectParent(UUID actor, List<String> parts) {

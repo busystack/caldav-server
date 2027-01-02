@@ -2301,6 +2301,44 @@ class PortalManagementIT {
   }
 
   @Test
+  void multipartCalendarMetadataIsCheckedBeforePreviewPublication() throws Exception {
+    var browser = browser(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    for (String parameter :
+        java.util.List.of(
+            "method=REQUEST",
+            "component=VTODO",
+            "charset=US-ASCII",
+            "version=1.0",
+            "optinfo=\"invalid value\"")) {
+      var failed =
+          upload(
+              browser,
+              csrf,
+              collection,
+              "import.ics",
+              event("café-private"),
+              true,
+              "text/calendar;" + parameter);
+      assertThat(failed.statusCode()).as(parameter).isEqualTo(400);
+      assertThat(failed.body()).doesNotContain("café-private");
+      assertThat(portability.currentToken(auth(owner, true))).isNull();
+    }
+    assertThat(
+            upload(
+                    browser,
+                    csrf,
+                    collection,
+                    "import.ics",
+                    event("café-private"),
+                    true,
+                    "text/calendar;component=VEVENT;charset=UTF-8")
+                .statusCode())
+        .isEqualTo(200);
+    assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+  }
+
+  @Test
   void multipartAdmissionChecksRealBytesSizeAndDestinationWithoutLeakingContent() throws Exception {
     var browser = browser(owner, true);
     String csrf = csrf(get(browser, "/portability").body());
@@ -2690,6 +2728,18 @@ class PortalManagementIT {
       byte[] content,
       boolean header)
       throws Exception {
+    return upload(browser, csrf, destination, filename, content, header, "text/calendar");
+  }
+
+  private HttpResponse<String> upload(
+      HttpClient browser,
+      String csrf,
+      UUID destination,
+      String filename,
+      byte[] content,
+      boolean header,
+      String contentType)
+      throws Exception {
     String boundary = "BusyStack" + UUID.randomUUID().toString().replace("-", "");
     var body = new java.io.ByteArrayOutputStream();
     body.write(
@@ -2705,7 +2755,9 @@ class PortalManagementIT {
                 + boundary
                 + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
                 + filename
-                + "\"\r\nContent-Type: text/calendar\r\n\r\n")
+                + "\"\r\nContent-Type: "
+                + contentType
+                + "\r\n\r\n")
             .getBytes(StandardCharsets.UTF_8));
     var request =
         HttpRequest.newBuilder(URI.create(base() + "/portability/preview"))

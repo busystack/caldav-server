@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.UUID;
 import org.busystack.caldav.calendar.CalendarInterchange;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.dav.management.FormValidation;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -74,8 +75,19 @@ public class PortabilityController {
     if (expectedLength > CalendarInterchange.MAX_FILE_BYTES)
       throw new org.busystack.caldav.storage.StoreException(
           org.busystack.caldav.storage.StoreException.Kind.LIMIT);
+    // Browsers may use application/octet-stream. A text/calendar part makes explicit
+    // promises about the stream. Validate those before making a preview available.
+    var media = CalendarMedia.UNDECLARED;
+    String type = file.getContentType();
+    if (type != null && type.split(";", 2)[0].trim().equalsIgnoreCase("text/calendar")) {
+      try {
+        media = CalendarMedia.parse(type);
+      } catch (IllegalArgumentException ex) {
+        throw FormValidation.field("file", "The calendar media type is invalid.");
+      }
+    }
     try (var input = file.getInputStream()) {
-      var report = portability.preview(auth, destination, input, expectedLength);
+      var report = portability.preview(auth, destination, input, expectedLength, media);
       return "redirect:/portability/import/" + report.token();
     }
   }
