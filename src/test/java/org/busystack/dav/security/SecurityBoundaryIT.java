@@ -154,6 +154,44 @@ class SecurityBoundaryIT {
   }
 
   @Test
+  void davAuthoringRequiresTrustedBrowserContextAndNeverGrantsCrossOriginRead() throws Exception {
+    for (String origin :
+        java.util.List.of("https://calendar.example", "https://CALENDAR.example:443")) {
+      assertThat(
+              send(request("/dav/missing")
+                      .header("Authorization", basic(credential.secret()))
+                      .header("Origin", origin)
+                      .header("Sec-Fetch-Site", "same-origin")
+                      .method("PROPFIND", HttpRequest.BodyPublishers.noBody()))
+                  .statusCode())
+          .isEqualTo(404);
+    }
+    for (String origin :
+        java.util.List.of(
+            "https://calendar.example:444",
+            "http://calendar.example",
+            "https://calendar.example/path",
+            "https://calendar.example.invalid",
+            "null")) {
+      assertThat(
+              send(request("/dav/missing")
+                      .header("Authorization", basic(credential.secret()))
+                      .header("Origin", origin)
+                      .header("Sec-Fetch-Site", "same-origin")
+                      .method("PROPFIND", HttpRequest.BodyPublishers.noBody()))
+                  .statusCode())
+          .isEqualTo(403);
+      var read =
+          send(
+              request("/dav/missing")
+                  .header("Authorization", basic(credential.secret()))
+                  .header("Origin", origin));
+      assertThat(read.headers().allValues("Access-Control-Allow-Origin")).isEmpty();
+      assertThat(read.headers().allValues("Access-Control-Allow-Credentials")).isEmpty();
+    }
+  }
+
+  @Test
   void configuredDiscoveryIgnoresForwardedHeadersAndDoesNotAdvertiseCapabilities()
       throws Exception {
     var response =

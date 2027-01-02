@@ -467,6 +467,31 @@ class OAuthHttpIT {
   }
 
   @Test
+  void nativeRegistrationBoundsCodeLifetimeAndExpiredCodesCannotMintTokens() throws Exception {
+    Duration lifetime =
+        registrations
+            .findByClientId("native-http")
+            .getTokenSettings()
+            .getAuthorizationCodeTimeToLive();
+    assertThat(lifetime).isPositive().isLessThanOrEqualTo(Duration.ofMinutes(10));
+    String code = seedCode();
+    assertThat(
+            jdbc.update(
+                "UPDATE oauth2_authorization SET authorization_code_issued_at=now()-interval '20 minutes',"
+                    + " authorization_code_expires_at=now()-interval '1 second' WHERE authorization_code_value IS NOT NULL"))
+        .isEqualTo(1);
+    var refused = exchange(code);
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(json.readTree(refused.body()).path("error").asString()).isEqualTo("invalid_grant");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM oauth2_authorization WHERE access_token_value IS NOT NULL OR refresh_token_value IS NOT NULL",
+                Integer.class))
+        .isZero();
+    assertThat(exchange(seedCode()).statusCode()).isEqualTo(200);
+  }
+
+  @Test
   void codeReplayRevokesIssuedGrantAndWrongVerifierCannotExchange() throws Exception {
     String code = seedCode();
     var wrong =
