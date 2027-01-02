@@ -258,7 +258,8 @@ class SecurityBoundaryIT {
             .lines()
             .filter(
                 line ->
-                    line.toLowerCase(java.util.Locale.ROOT).startsWith("set-cookie: jsessionid="))
+                    line.toLowerCase(java.util.Locale.ROOT)
+                        .startsWith("set-cookie: __host-caldav="))
             .findFirst()
             .orElseThrow()
             .substring("Set-Cookie: ".length())
