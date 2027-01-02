@@ -15,7 +15,8 @@ final class HttpConditions {
         condition.mustExist(),
         condition.matches(),
         condition.excluded(),
-        condition.unmodifiedSince());
+        condition.unmodifiedSince(),
+        condition.emptyMatch());
   }
 
   static boolean notModified(HttpServletRequest request, String etag, DavPaths paths) {

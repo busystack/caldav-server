@@ -9,12 +9,22 @@ public record WriteCondition(
     boolean mustExist,
     Set<String> matches,
     Set<String> excluded,
-    Instant unmodifiedSince) {
+    Instant unmodifiedSince,
+    boolean emptyMatch) {
   public WriteCondition {
     matches = Set.copyOf(matches);
     excluded = Set.copyOf(excluded);
     if (unmodifiedSince != null)
       unmodifiedSince = unmodifiedSince.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+  }
+
+  public WriteCondition(
+      boolean createOnly,
+      boolean mustExist,
+      Set<String> matches,
+      Set<String> excluded,
+      Instant unmodifiedSince) {
+    this(createOnly, mustExist, matches, excluded, unmodifiedSince, false);
   }
 
   public WriteCondition(
@@ -49,7 +59,7 @@ public record WriteCondition(
   public void check(String existing, boolean exists, Instant modifiedAt) {
     try {
       new org.busystack.dav.http.WriteCondition(
-              createOnly, mustExist, matches, excluded, unmodifiedSince)
+              createOnly, mustExist, matches, excluded, unmodifiedSince, emptyMatch)
           .check(existing, exists, modifiedAt);
     } catch (org.busystack.dav.protocol.DavException failure) {
       if (failure.status() != 412) throw failure;
