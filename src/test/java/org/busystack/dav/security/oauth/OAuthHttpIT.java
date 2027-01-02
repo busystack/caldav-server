@@ -62,7 +62,7 @@ import tools.jackson.databind.json.JsonMapper;
     properties = {
       "busystack.public-base-url=https://calendar.example",
       "busystack.issuer=https://calendar.example",
-      "server.servlet.session.cookie.secure=false"
+      "server.ssl.enabled=true"
     })
 @Import(OAuthHttpIT.ProbeConfiguration.class)
 @org.springframework.test.annotation.DirtiesContext(
@@ -78,6 +78,11 @@ class OAuthHttpIT {
     registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
+    registry.add(
+        "server.ssl.key-store", () -> org.busystack.caldav.testing.TestTls.instance().keyStore());
+    registry.add(
+        "server.ssl.key-store-password",
+        () -> org.busystack.caldav.testing.TestTls.instance().password());
   }
 
   private static final String CALLBACK = "http://127.0.0.1:34567/callback";
@@ -85,6 +90,7 @@ class OAuthHttpIT {
       "valid-code-verifier-for-native-client-01234567890123456789";
   private final HttpClient http =
       HttpClient.newBuilder()
+          .sslContext(org.busystack.caldav.testing.TestTls.instance().context())
           .connectTimeout(Duration.ofSeconds(10))
           .followRedirects(HttpClient.Redirect.NEVER)
           .build();
@@ -340,7 +346,7 @@ class OAuthHttpIT {
                 "scope",
                 "dav",
                 "code_challenge",
-                "012345678901234567890123456789012345678901234",
+                challenge(VERIFIER),
                 "code_challenge_method",
                 "S256"));
     for (String query :
@@ -466,6 +472,96 @@ class OAuthHttpIT {
     }
   }
 
+  private static String challenge(String verifier) throws Exception {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString(
+            MessageDigest.getInstance("SHA-256")
+                .digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+  }
+
+  @Test
+  void publicCodeFlowRequiresCanonicalS256AndAWellFormedVerifier() throws Exception {
+    String valid = challenge(VERIFIER);
+    String request =
+        form(
+            Map.of(
+                "response_type",
+                "code",
+                "client_id",
+                "native-http",
+                "redirect_uri",
+                CALLBACK,
+                "scope",
+                "dav",
+                "state",
+                "native-state",
+                "code_challenge",
+                valid,
+                "code_challenge_method",
+                "S256"));
+    for (String invalid :
+        List.of(
+            request.replace(valid, "x".repeat(42)),
+            request.replace(valid, valid + "A"),
+            request.replace(valid, "x".repeat(42) + "."),
+            request.replace(valid, "A".repeat(42) + "B"),
+            request.replace(valid, valid + "%3D"),
+            request.replace("S256", "plain"),
+            request.replace("code_challenge=", "other="),
+            request.replace("code_challenge_method=", "other="))) {
+      var rejected =
+          http.send(
+              HttpRequest.newBuilder(URI.create(base() + "/oauth2/authorize?" + invalid))
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(rejected.statusCode()).isEqualTo(302);
+      assertThat(rejected.headers().firstValue("Location").orElseThrow())
+          .startsWith(CALLBACK + "?")
+          .contains("error=invalid_request", "state=native-state")
+          .doesNotContain("code=");
+    }
+    for (String invalid :
+        List.of("v".repeat(42), "v".repeat(129), "v".repeat(42) + "!", "v".repeat(42) + "é")) {
+      String code = seedCodeForVerifier(invalid);
+      var refused =
+          post(
+              "/oauth2/token",
+              Map.of(
+                  "grant_type",
+                  "authorization_code",
+                  "client_id",
+                  "native-http",
+                  "redirect_uri",
+                  CALLBACK,
+                  "code",
+                  code,
+                  "code_verifier",
+                  invalid));
+      assertThat(refused.statusCode()).isEqualTo(400);
+      assertThat(json.readTree(refused.body()).path("error").asString()).isEqualTo("invalid_grant");
+    }
+    for (String accepted : List.of("a".repeat(39) + ".~-_", "b".repeat(128))) {
+      String code = seedCodeForVerifier(accepted);
+      var token =
+          post(
+              "/oauth2/token",
+              Map.of(
+                  "grant_type",
+                  "authorization_code",
+                  "client_id",
+                  "native-http",
+                  "redirect_uri",
+                  CALLBACK,
+                  "code",
+                  code,
+                  "code_verifier",
+                  accepted));
+      assertThat(token.statusCode()).isEqualTo(200);
+    }
+  }
+
   @Test
   void nativeRegistrationBoundsCodeLifetimeAndExpiredCodesCannotMintTokens() throws Exception {
     Duration lifetime =
@@ -520,7 +616,7 @@ class OAuthHttpIT {
   @Test
   void unsupportedClientAuthenticationReturnsOAuthErrorsWithoutConsumingTheCode() throws Exception {
     String code = seedCode();
-    for (boolean basic : List.of(true, false)) {
+    for (String mechanism : List.of("basic", "bearer", "form")) {
       var parameters =
           new java.util.HashMap<>(
               Map.of(
@@ -538,7 +634,7 @@ class OAuthHttpIT {
           HttpRequest.newBuilder(URI.create(base() + "/oauth2/token"))
               .timeout(Duration.ofSeconds(15))
               .header("Content-Type", "application/x-www-form-urlencoded");
-      if (basic)
+      if (mechanism.equals("basic"))
         request.header(
             "Authorization",
             "Basic "
@@ -546,6 +642,7 @@ class OAuthHttpIT {
                     .encodeToString(
                         "native-http:unsupported-public-client-secret"
                             .getBytes(StandardCharsets.UTF_8)));
+      else if (mechanism.equals("bearer")) request.header("Authorization", "Bearer unrelated");
       else parameters.put("client_secret", "unsupported-public-client-secret");
       var rejected =
           http.send(
@@ -790,6 +887,7 @@ class OAuthHttpIT {
   void passwordOnlyBrowserSessionMustCompleteMfaBeforeClientAuthorization() throws Exception {
     HttpClient browser =
         HttpClient.newBuilder()
+            .sslContext(org.busystack.caldav.testing.TestTls.instance().context())
             .cookieHandler(new java.net.CookieManager(null, java.net.CookiePolicy.ACCEPT_ALL))
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -853,7 +951,7 @@ class OAuthHttpIT {
                 "state",
                 UUID.randomUUID().toString(),
                 "code_challenge",
-                "unused-because-step-up-is-required",
+                challenge(VERIFIER),
                 "code_challenge_method",
                 "S256"));
     var denied =
@@ -1179,6 +1277,16 @@ class OAuthHttpIT {
   }
 
   private String seedCode(UUID capturedEpoch) throws Exception {
+    return seedCode(capturedEpoch, VERIFIER);
+  }
+
+  private String seedCodeForVerifier(String verifier) throws Exception {
+    return seedCode(
+        jdbc.queryForObject("SELECT security_epoch FROM accounts WHERE id=?", UUID.class, account),
+        verifier);
+  }
+
+  private String seedCode(UUID capturedEpoch, String verifier) throws Exception {
     var client = registrations.findByClientId("native-http");
     var user =
         User.withUsername("oauth-user")
@@ -1194,12 +1302,7 @@ class OAuthHttpIT {
                 org.busystack.dav.security.session.SessionSecurity.authority(capturedEpoch),
                 FactorGrantedAuthority.fromAuthority(FactorGrantedAuthority.PASSWORD_AUTHORITY),
                 FactorGrantedAuthority.fromAuthority(FactorGrantedAuthority.WEBAUTHN_AUTHORITY)));
-    String challenge =
-        Base64.getUrlEncoder()
-            .withoutPadding()
-            .encodeToString(
-                MessageDigest.getInstance("SHA-256")
-                    .digest(VERIFIER.getBytes(StandardCharsets.US_ASCII)));
+    String challenge = challenge(verifier);
     var request =
         OAuth2AuthorizationRequest.authorizationCode()
             .authorizationUri("https://calendar.example/oauth2/authorize")
@@ -1298,7 +1401,7 @@ class OAuthHttpIT {
   }
 
   private String base() {
-    return "http://127.0.0.1:" + port;
+    return "https://127.0.0.1:" + port;
   }
 
   @TestConfiguration
