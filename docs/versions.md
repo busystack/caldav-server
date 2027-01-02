@@ -4,7 +4,7 @@ The versions below describe the maintained build and runtime inputs. Maven's app
 
 | Component | Selected version | Source and license |
 | --- | --- | --- |
-| BusyStack DAV common | 0.1.0 | [Source](https://github.com/busystack/dav-server-common/tree/8bd31e5efa8bface599d3eb2ead24e9a0a33f3f4), [stage verification](https://github.com/busystack/caldav-server/blob/release/v0.2.1/scripts/stage-common.sh), Apache-2.0 |
+| BusyStack DAV common | 0.1.0 | [Source](https://github.com/busystack/dav-server-common/tree/239365f41091c84a80fcc4eefc5065950a5dc552), [stage verification](https://github.com/busystack/caldav-server/blob/release/v0.2.1/scripts/stage-common.sh), Apache-2.0 |
 | Eclipse Temurin OpenJDK | 25.0.5.1+2, Java 25 LTS | [Adoptium release](https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2), [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html): GPL-2.0 with Classpath Exception |
 | Maven | 3.9.12 | [Maven release history](https://maven.apache.org/docs/history.html): Apache-2.0 |
 | Maven Wrapper | 3.3.4 | [Wrapper](https://maven.apache.org/wrapper/): Apache-2.0; distribution and SHA-256 pinned in `.mvn/wrapper/maven-wrapper.properties` |
@@ -67,8 +67,8 @@ CI actions use immutable Git commit references in [ci.yml](../.github/workflows/
 ## Common library qualification
 
 The prepublication build uses the exact staged Maven POM and JAR from
-[common run 52755153468](https://github.com/busystack/dav-server-common/actions/runs/52755153468).
-The JAR SHA-256 is `98bf11f5d6aa7b45354778ba44cf37d18e5ce7fee105d25978ac0e17fb90de8d`.
+[common run 53231201860](https://github.com/busystack/dav-server-common/actions/runs/53231201860).
+The JAR SHA-256 is `d3166abf422d66fd6bddcc60e901cd533f90a67e9ad70c9ecfc786d5d22246ad`.
 CI uses separate directories for the downloaded repository and an empty
 consumer cache. A build against a sibling checkout or a previously installed
 artifact cannot qualify a release. Follow the

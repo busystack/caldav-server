@@ -65,9 +65,27 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress -f investigation/oauth/pom.xml test
       - name: Check the resolved common POM and JAR
         run: |
+          # Compare the actual executable with the isolated stage, including origin metadata.
+          common=org/busystack/dav-server-common/0.1.0
+          library=dav-server-common-0.1.0.jar
+          grep -Fx "$library>busystack-stage=" "$BUSYSTACK_DAV_CACHE/$common/_remote.repositories"
+          grep -Fx "dav-server-common-0.1.0.pom>busystack-stage=" "$BUSYSTACK_DAV_CACHE/$common/_remote.repositories"
+          unzip -p target/caldav-server-*.jar "BOOT-INF/lib/$library" | cmp - "$BUSYSTACK_DAV_STAGE/$common/$library"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          for suite in ('surefire', 'failsafe'):
+              reports = list(Path(f'target/{suite}-reports').glob('TEST-*.xml'))
+              results = [ET.parse(report).getroot() for report in reports]
+              count = sum(int(result.attrib['tests']) for result in results)
+              if not count or any(int(result.attrib[key]) for result in results
+                                  for key in ('failures', 'errors', 'skipped')):
+                  raise SystemExit(f'Incomplete {suite} verification')
+              print(f'{suite} passed {count} tests')
+          PYTHON
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          98bf11f5d6aa7b45354778ba44cf37d18e5ce7fee105d25978ac0e17fb90de8d  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          d3166abf422d66fd6bddcc60e901cd533f90a67e9ad70c9ecfc786d5d22246ad  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
