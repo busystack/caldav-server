@@ -142,6 +142,7 @@ class OidcBoundaryIT {
             "azp",
             "expired",
             "future-issued",
+            "future-not-before",
             "nonce",
             "signature",
             "unknown-kid",
@@ -264,7 +265,7 @@ class OidcBoundaryIT {
     }
 
     void rotate() throws Exception {
-      signingKey = new RSAKeyGenerator(2048).keyID(UUID.randomUUID().toString()).generate();
+      signingKey = new RSAKeyGenerator(3072).keyID(UUID.randomUUID().toString()).generate();
     }
 
     String issuer() {
@@ -340,6 +341,8 @@ class OidcBoundaryIT {
                           mode.equals("expired") ? now.minusSeconds(600) : now.plusSeconds(600)))
                   .claim("nonce", mode.equals("nonce") ? "unrelated-nonce" : request.get("nonce"))
                   .claim("auth_time", now.getEpochSecond());
+          if (mode.equals("future-not-before"))
+            claims.notBeforeTime(Date.from(now.plusSeconds(300)));
           if (mode.equals("azp")) claims.claim("azp", "other-client");
           if (mode.equals("multi-audience")) claims.claim("azp", "boundary-client");
           SignedJWT token;
@@ -356,7 +359,7 @@ class OidcBoundaryIT {
                     claims.build());
             token.sign(
                 new RSASSASigner(
-                    mode.equals("signature") ? new RSAKeyGenerator(2048).generate() : signingKey));
+                    mode.equals("signature") ? new RSAKeyGenerator(3072).generate() : signingKey));
           }
           json(
               exchange,
