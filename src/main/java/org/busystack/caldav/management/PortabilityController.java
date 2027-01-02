@@ -11,6 +11,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
@@ -53,9 +54,21 @@ public class PortabilityController {
 
   @PostMapping("/portability/preview")
   String preview(
-      Authentication auth, @RequestParam UUID destination, @RequestParam MultipartFile file)
+      Authentication auth,
+      @RequestParam UUID destination,
+      @RequestParam MultipartFile file,
+      MultipartHttpServletRequest request)
       throws IOException {
-    if (file.isEmpty())
+    String name = file.getOriginalFilename();
+    // A client path never becomes a local path. The extension is only the first check,
+    // followed by strict decoding, iCalendar validation and a separate confirmation.
+    if (file.isEmpty()
+        || name == null
+        || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".ics")
+        || name.codePoints().anyMatch(Character::isISOControl)
+        || request.getMultiFileMap().size() != 1
+        || request.getFiles("file").size() != 1
+        || request.getParameterMap().values().stream().anyMatch(values -> values.length != 1))
       throw FormValidation.field("file", "Choose an iCalendar file to validate and preview.");
     if (file.getSize() > CalendarInterchange.MAX_FILE_BYTES)
       throw new org.busystack.caldav.storage.StoreException(

@@ -2193,6 +2193,11 @@ class PortalManagementIT {
     assertThat(invalid.body())
         .contains("/team/assets/account.css")
         .doesNotContain("<script>not a calendar</script>", "../../unsafe.ics");
+    for (String invalidName : java.util.List.of("data.txt", "event.ics.html", "unnamed")) {
+      var mismatch = upload(browser, csrf, collection, invalidName, event("wrong-file-type"));
+      assertThat(mismatch.statusCode()).as(invalidName).isEqualTo(400);
+      assertThat(mismatch.body()).doesNotContain("wrong-file-type", invalidName);
+    }
     var oversized = upload(browser, csrf, collection, "large.ics", new byte[64 * 1024 * 1024 + 1]);
     assertThat(oversized.statusCode()).isEqualTo(413);
     assertThat(oversized.body()).contains("/team/assets/account.css", "Upload too large");
