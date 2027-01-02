@@ -49,12 +49,21 @@ Residual qualification on 2026-10-29 found HIGH [CVE-2026-111497](https://ubuntu
 
 The current official Temurin image includes `apt` and `libapt-pkg7.0` at Ubuntu's fixed 3.2.1ubuntu0.1 version. The application, CI installer and optional Keycloak fixture take Java from this same digest. The Java executable SHA-256 is `119be7dc09c11c805f4face21d268d4b05f807a56d5c6fca1956fc35f6d2c35b`. [Ubuntu security notice USN-8996-1](https://ubuntu.com/security/notices/USN-8996-1)
 
-The runtime Dockerfile applies signed Ubuntu maintenance packages from
-the Resolute repository to that pinned base. It pins libc6, libc-bin,
-libc-gconv-modules-extra and locales to 2.43-2ubuntu2.9 and login.defs
-and passwd to 1:4.17.4-2ubuntu3.2. Rebuild and scan the final image
-when changing the base digest or those package versions. A missing version
-must fail the build.
+The [runtime Dockerfile](../Dockerfile) pins 33 binary package versions
+from the signed Ubuntu Resolute repositories. The maintenance set covers
+the C runtime, locale and account utilities, binutils, C++ support,
+[OpenSSL](https://ubuntu.com/security/notices/USN-9466-1),
+[util-linux](https://ubuntu.com/security/notices/USN-9444-1),
+[Perl](https://ubuntu.com/security/notices/USN-9884-1), Expat, Zstandard,
+dpkg, tar and coreutils. APT selects the matching target-specific
+binutils dependency. The build verifies every explicit version against
+the installed package database and fails if a pin is missing or differs.
+
+Review the current Ubuntu notices and rescan the final image after any
+pin or base change. Distinguish rows with a fixed package available
+from rows still awaiting a vendor fix. Preserve the complete scanner
+inventory and assess the exposure of each remaining component under
+the deployed profile.
 
 The supported developer build runs the Maven wrapper with the selected JDK and passes the verified JAR to Docker. The runtime image uses the same pinned Temurin release; no Maven builder image is needed.
 
