@@ -24,6 +24,19 @@ public final class CalendarConstraints {
     for (String name :
         List.of("UID", "LAST-MODIFIED", "URL", "REFRESH-INTERVAL", "SOURCE", "COLOR"))
       if (calendar.getProperties(name).size() > 1) invalid();
+    // RFC 7986 §§5.1–2 permits one calendar name and one description per language.
+    // A missing tag has the same undetermined language as an explicit "und".
+    for (String name : List.of("NAME", Property.DESCRIPTION)) {
+      Set<String> languages = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      for (var property : calendar.getProperties(name)) {
+        String language =
+            property
+                .getParameter(Parameter.LANGUAGE)
+                .map(parameter -> Locale.forLanguageTag(parameter.getValue()).toLanguageTag())
+                .orElse("und");
+        if (!languages.add(language)) invalid();
+      }
+    }
     for (Component component : calendar.getComponents()) validate(component, null, lexical);
   }
 
@@ -38,6 +51,18 @@ public final class CalendarConstraints {
     boolean event = component.getName().equals(Component.VEVENT);
     boolean task = component.getName().equals(Component.VTODO);
     boolean journal = component.getName().equals(Component.VJOURNAL);
+    // RFC 9073 §6.5 and RFC 10051 §12.1. Each nested component has its own original.
+    var styled = component.getProperties("STYLED-DESCRIPTION");
+    if (styled.size() > 1
+        && styled.stream()
+                .filter(
+                    property ->
+                        property
+                            .getParameter("DERIVED")
+                            .map(parameter -> !parameter.getValue().equalsIgnoreCase("TRUE"))
+                            .orElse(true))
+                .count()
+            != 1) invalid();
     if (journal) JournalConstraints.validate(component, start);
     if (event || task || journal) {
       for (var child : ((ComponentContainer<?>) component).getComponents())
@@ -230,6 +255,8 @@ public final class CalendarConstraints {
             || alarm.getProperties(Property.ATTENDEE).isEmpty())) invalid();
     if (action.equals("AUDIO")
         && (alarm.getProperties(Property.ATTACH).size() > 1
+            || alarm.getProperties(Property.ATTACH).stream()
+                .anyMatch(a -> a.getParameter("ORDER").isPresent())
             || alarm.getProperty(Property.DESCRIPTION).isPresent())) invalid();
     if (action.equals("DISPLAY") && alarm.getProperty(Property.ATTACH).isPresent()) invalid();
     if (Set.of("DISPLAY", "AUDIO").contains(action)

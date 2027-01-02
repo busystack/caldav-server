@@ -56,6 +56,7 @@ final class CalendarPropertyRules {
     if (!Set.of("BASE64", "8BIT").contains(encoding)
         || type.equals("BINARY") != encoding.equals("BASE64")) invalid();
     if (!permitted(context, property)) invalid();
+    if (parameters.containsKey("ORDER") && singleton(context, property)) invalid();
     boolean explicit =
         switch (property) {
           case "IMAGE",
@@ -109,6 +110,62 @@ final class CalendarPropertyRules {
         else dateTime(item, parameters.containsKey("TZID"));
       }
     }
+  }
+
+  // RFC 9073 §5.1 ties ORDER to the declared multiplicity, even for a lone occurrence.
+  // Alarm ATTACH depends on ACTION and is checked after the component has been read.
+  private static boolean singleton(String component, String property) {
+    return switch (property) {
+      case "NAME" -> !component.equals("VCALENDAR");
+      case "DESCRIPTION" -> !component.equals("VCALENDAR") && !component.equals("VJOURNAL");
+      case "LOCATION" -> !component.equals("PARTICIPANT");
+      case "CALSCALE",
+          "METHOD",
+          "VERSION",
+          "PRODID",
+          "UID",
+          "DTSTAMP",
+          "LAST-MODIFIED",
+          "URL",
+          "REFRESH-INTERVAL",
+          "SOURCE",
+          "COLOR",
+          "CLASS",
+          "CREATED",
+          "COMPLETED",
+          "DTSTART",
+          "DTEND",
+          "DUE",
+          "DURATION",
+          "GEO",
+          "ORGANIZER",
+          "PERCENT-COMPLETE",
+          "PRIORITY",
+          "RECURRENCE-ID",
+          "SEQUENCE",
+          "STATUS",
+          "SUMMARY",
+          "TRANSP",
+          "TZID",
+          "TZURL",
+          "TZOFFSETFROM",
+          "TZOFFSETTO",
+          "ACTION",
+          "TRIGGER",
+          "ACKNOWLEDGED",
+          "REPEAT",
+          "PROXIMITY",
+          "PARTICIPANT-TYPE",
+          "CALENDAR-ADDRESS",
+          "LOCATION-TYPE",
+          "RESOURCE-TYPE",
+          "TASK-MODE",
+          "ESTIMATED-DURATION",
+          "REASON",
+          "SUBSTATE" ->
+          true;
+      default -> false;
+    };
   }
 
   private static boolean permitted(String component, String property) {

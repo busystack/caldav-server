@@ -30,7 +30,7 @@ Writes acquire the mutation lock before checking tagged DAV conditions. Resource
 
 | Entry point | Authorization, transaction and failure behavior | Clauses |
 |---|---|---|
-| CalendarAdmission and CalendarContent.forStorage | Validate the exact representation on new writes and transfers. Keep a previously accepted object available for GET. Do not execute tasks, contact attachment targets or deliver scheduling messages. | R001–083, R094–102, INPUT-02–08, TASK-01–09 |
+| CalendarAdmission and CalendarContent.forStorage | Validate the exact representation on new writes and transfers. Keep a previously accepted object available for GET. Do not execute tasks, contact attachment targets or deliver scheduling messages. | R001–083, R094–102, INPUT-02–11, TASK-01–09 |
 | CalendarRecurrence, CalendarDataProjection and TimeRangeMatcher | Preserve authoritative input while projecting individual properties, timezone-adjusted recurrences, nested alarms and exceptions. Fail explicitly at resource limits. | R084–094, TIME-01–07 |
 | PortabilityService and ImportStaging | Scope preview and confirmation to owner, expiry, session and security generation. Recheck current write access at confirmation. Preserve bytes, component identity and timezone context through split and combined exports. Protect temporary downloads and remove abandoned state. | R081–083, DAV-07, AUTH-R086–088 |
 | Portal management and group services | Require real recent factors for sensitive operations and current ownership for data changes. A stale review returns 409. Group reconciliation and generation changes commit with grant changes. | D66, D69–72, S10–15, DAV-07, AUTH-R086–088 |
