@@ -64,6 +64,39 @@ be coerced into FALSE. LANGUAGE values are checked for BCP47 syntax through the
 supported JDK Locale.Builder API, including valid private-use and grandfathered
 forms. Validation does not rewrite accepted source spelling or query parameters.
 
+### Calendar identities, relationships and participation
+
+A new or copied resource must use a mailto URI for SENT-BY. A calendar user
+can still be identified by a different URI scheme. The service preserves
+unknown participation tokens. For recognized values it permits COMPLETED,
+IN-PROCESS and FAILED on tasks only. Journals also exclude TENTATIVE and
+DELEGATED. See [RFC 5545 §3.2.12](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.2.12),
+[RFC 5545 §3.2.18](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.2.18)
+and [RFC 10051 §9.1](https://datatracker.ietf.org/doc/html/rfc10051#section-9.1).
+
+[RFC 9253 §9.1](https://www.rfc-editor.org/rfc/rfc9253.html#section-9.1)
+retains PARENT and a UID target as the defaults. PARENT, CHILD and SIBLING
+identify components by UID. A temporal relationship can instead specify
+a URI and may carry a signed duration as its GAP. A producer choosing UID
+must refer to another component of the same collection. The service
+retains supplied references, including when targets subsequently disappear.
+It does not resolve links, fetch external content or schedule tasks.
+
+LINK requires VALUE and LINKREL. The server accepts a relation token or a
+quoted absolute relation URI. For XML-REFERENCE it checks the fragment
+against the [XPointer Framework](https://www.w3.org/TR/xptr-framework/#syntax)
+without evaluating the scheme. It treats FMTTYPE, LABEL and LANGUAGE as
+optional following the prose and examples in
+[RFC 9253 §8.2](https://www.rfc-editor.org/rfc/rfc9253.html#section-8.2).
+The RFC Editor records [8156](https://errata.rfc-editor.org/eid8156/)
+and [8157](https://errata.rfc-editor.org/eid8157/) as reported. Neither
+has verified status. The implementation does not infer missing relations
+from those examples.
+
+CalendarGrammarMatrixTest exercises these admission rules and checks
+continued access to older stored forms. The same admission path runs
+before publishing imported calendar objects.
+
 ### Closure of CAL-R022, CAL-R037 and CAL-R050
 
 The completion qualification adds clause-derived positive/negative TIME and

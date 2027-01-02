@@ -77,6 +77,61 @@ class CalendarGrammarMatrixTest {
   }
 
   @Test
+  void familyRelationshipsAddressUidsWhileTemporalAndExtendedRelationsCanUseUris() {
+    for (String kind : OBJECTS) {
+      for (String relation : List.of("PARENT", "sibling", "CHILD")) {
+        String field = "RELATED-TO;RELTYPE=" + relation;
+        accept(kind, field + ":other");
+        accept(kind, field + ";VALUE=UID:other");
+        String incompatible = field + ";VALUE=URI:https://example.invalid/resource";
+        reject(kind, incompatible);
+        reject(kind, field + ";VALUE=TEXT:other");
+        assertThat(CalendarContent.parse(sample(kind, incompatible), kind).uid())
+            .isEqualTo("retained");
+      }
+      accept(kind, "RELATED-TO:parent");
+      reject(kind, "RELATED-TO;VALUE=URI:https://example.invalid/resource");
+      accept(
+          kind,
+          "RELATED-TO;VALUE=URI;RELTYPE=STARTTOFINISH;GAP=-PT15M:https://example.invalid/resource");
+      accept(kind, "RELATED-TO;RELTYPE=X-RELATED;VALUE=URI:https://example.invalid/resource");
+    }
+  }
+
+  @Test
+  void knownParticipationStatesAreSpecificToTheParentWithoutCollapsingExtensions() {
+    for (String kind : OBJECTS) {
+      for (String state :
+          List.of("NEEDS-ACTION", "ACCEPTED", "DECLINED", "X-CUSTOM", "FUTURE-STATE"))
+        accept(kind, "ATTENDEE;PARTSTAT=" + state + ":mailto:test@example.invalid");
+      for (String state : List.of("COMPLETED", "IN-PROCESS", "failed", "TENTATIVE", "DELEGATED")) {
+        String line = "ATTENDEE;PARTSTAT=" + state + ":mailto:test@example.invalid";
+        if (kind.equals("VTODO")
+            || kind.equals("VEVENT") && List.of("TENTATIVE", "DELEGATED").contains(state))
+          accept(kind, line);
+        else {
+          reject(kind, line);
+          assertThat(CalendarContent.parse(sample(kind, line), kind).uid()).isEqualTo("retained");
+        }
+      }
+    }
+  }
+
+  @Test
+  void referencesHaveANonemptyTargetAndPreserveFreeFormIdentifiers() {
+    for (String kind : OBJECTS) {
+      accept(kind, "LINK;VALUE=UID;LINKREL=about:other");
+      accept(kind, "REFID:trip-2027\\,April");
+      accept(kind, "CONCEPT:https://example.invalid/categories");
+      reject(kind, "LINK;VALUE=UID;LINKREL=about:");
+      reject(kind, "RELATED-TO;VALUE=UID:");
+      reject(kind, "RELATED-TO:");
+      reject(kind, "REFID;VALUE=URI:https://example.invalid/category");
+      reject(kind, "CONCEPT:relative");
+    }
+  }
+
+  @Test
   void propertyPlacementAndTypeAlternativesFollowTheComponentGrammar() {
     for (String kind : OBJECTS) {
       for (String valid :
