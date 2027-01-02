@@ -85,7 +85,7 @@ jobs:
           PYTHON
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          2a58baaa20baf40b72aa46055559d73192a5a30c4df7d660235207e29cfb3c03  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          fc5be2cdffc86e1eb6fc56019084c85a19b70b330e378cf302949fd421d4806a  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
