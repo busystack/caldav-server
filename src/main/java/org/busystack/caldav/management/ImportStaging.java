@@ -25,12 +25,16 @@ public class ImportStaging {
     UNAVAILABLE
   }
 
+  // Private server state. The preview/report sent to the browser contains no digest.
+  record Integrity(String source, String resources) {}
+
   public static final class Staged {
     private final UUID token = UUID.randomUUID();
     private final UUID actor, epoch, destination;
     private Instant expires;
     private final PortabilityStorage.PrivateFile file;
     private final long reportBytes;
+    private final Integrity integrity;
     private State state = State.AVAILABLE;
     private PortabilityService.Report report;
 
@@ -39,6 +43,7 @@ public class ImportStaging {
         UUID epoch,
         UUID destination,
         PortabilityStorage.PrivateFile file,
+        Integrity integrity,
         Instant now,
         long reportBytes) {
       this.expires = now.plusSeconds(600);
@@ -47,6 +52,11 @@ public class ImportStaging {
       this.epoch = epoch;
       this.destination = destination;
       this.file = file;
+      this.integrity = Objects.requireNonNull(integrity);
+    }
+
+    Integrity integrity() {
+      return integrity;
     }
 
     public UUID token() {
@@ -92,6 +102,7 @@ public class ImportStaging {
       UUID epoch,
       UUID destination,
       PortabilityStorage.PrivateFile file,
+      Integrity integrity,
       long reportBytes,
       java.util.function.Function<Staged, PortabilityService.Report> prepareReport) {
     prune();
@@ -103,7 +114,8 @@ public class ImportStaging {
     if (reportBytes < 0
         || retainedReportBytes + reportBytes > 32L * 1024 * 1024
         || stages.size() - old.size() >= 32) throw new PortabilityStorage.CapacityException();
-    var stage = new Staged(actor, epoch, destination, file, clock.instant(), reportBytes);
+    var stage =
+        new Staged(actor, epoch, destination, file, integrity, clock.instant(), reportBytes);
     stage.report = Objects.requireNonNull(prepareReport.apply(stage));
     for (var previous : old) {
       previous.state = State.CANCELLED;

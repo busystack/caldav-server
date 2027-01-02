@@ -3,9 +3,11 @@ package org.busystack.caldav.management;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.busystack.caldav.calendar.CalendarInterchange;
@@ -92,7 +94,8 @@ public class PortabilityService {
       isolation = Isolation.REPEATABLE_READ,
       timeout = CalendarInterchange.MAX_PROCESSING_SECONDS,
       rollbackFor = IOException.class)
-  public Report preview(Authentication auth, UUID destination, java.io.InputStream input)
+  public Report preview(
+      Authentication auth, UUID destination, java.io.InputStream input, long expectedLength)
       throws IOException {
     long deadline =
         System.nanoTime()
@@ -106,6 +109,8 @@ public class PortabilityService {
       var file = storage.create(PortabilityStorage.FILE_BYTES);
       boolean retained = false;
       try (var index = storage.create(PortabilityStorage.INDEX_BYTES)) {
+        var source = sha256();
+        var resources = sha256();
         try (var output = Files.newOutputStream(file.path())) {
           byte[] buffer = new byte[8192];
           long length = 0;
@@ -114,13 +119,18 @@ public class PortabilityService {
             length += n;
             if (length > CalendarInterchange.MAX_FILE_BYTES || System.nanoTime() > deadline)
               throw new StoreException(StoreException.Kind.LIMIT);
+            source.update(buffer, 0, n);
             output.write(buffer, 0, n);
           }
+          if (length != expectedLength) throw new IOException("Incomplete calendar upload");
         }
         List<ItemResult> results;
         try (var items = interchange.open(file.path(), index.path(), deadline)) {
-          results = classify(actor.id(), destination, items, collection.component(), false);
+          results =
+              classify(actor.id(), destination, items, collection.component(), false, resources);
         }
+        String original = HexFormat.of().formatHex(source.digest());
+        verifySource(file.path(), original, deadline);
         file.compact();
         long reportBytes =
             results.stream()
@@ -138,6 +148,7 @@ public class PortabilityService {
                 actor.epoch(),
                 destination,
                 file,
+                new ImportStaging.Integrity(original, HexFormat.of().formatHex(resources.digest())),
                 reportBytes,
                 prepared -> report(prepared.token(), collection, prepared.expires(), results));
         retained = true;
@@ -154,7 +165,7 @@ public class PortabilityService {
       timeout = CalendarInterchange.MAX_PROCESSING_SECONDS,
       rollbackFor = IOException.class)
   public Report preview(Authentication auth, UUID destination, byte[] file) throws IOException {
-    return preview(auth, destination, new java.io.ByteArrayInputStream(file));
+    return preview(auth, destination, new java.io.ByteArrayInputStream(file), file.length);
   }
 
   @Transactional(
@@ -185,9 +196,21 @@ public class PortabilityService {
               }
             });
     try (var work = storage.begin(false);
-        var index = storage.create(PortabilityStorage.INDEX_BYTES);
-        var items = interchange.open(stage.path(), index.path(), deadline)) {
-      var results = classify(actor.id(), stage.destination(), items, collection.component(), true);
+        var index = storage.create(PortabilityStorage.INDEX_BYTES)) {
+      // A valid prefix of a calendar stream can itself be a valid calendar stream.
+      // Check the complete upload before opening the index, then check what the
+      // index actually returned before letting the encompassing transaction commit.
+      verifySource(stage.path(), stage.integrity().source(), deadline);
+      var resources = sha256();
+      List<ItemResult> results;
+      try (var items = interchange.open(stage.path(), index.path(), deadline)) {
+        results =
+            classify(
+                actor.id(), stage.destination(), items, collection.component(), true, resources);
+      }
+      if (!stage.integrity().resources().equals(HexFormat.of().formatHex(resources.digest())))
+        throw new IOException("Reviewed calendar resources changed");
+      sessions.assertCurrent(auth);
       audit.record(
           actor.id(),
           SecurityAudit.Action.COLLECTION_IMPORTED,
@@ -228,19 +251,49 @@ public class PortabilityService {
     staging.cancel(token, actor.id(), actor.epoch());
   }
 
+  private static MessageDigest sha256() {
+    try {
+      return MessageDigest.getInstance("SHA-256");
+    } catch (java.security.NoSuchAlgorithmException unavailable) {
+      throw new IllegalStateException("Required SHA-256 provider unavailable", unavailable);
+    }
+  }
+
+  private static void verifySource(Path path, String expected, long deadline) throws IOException {
+    MessageDigest digest = sha256();
+    try (var input = Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      long length = 0;
+      byte[] buffer = new byte[8192];
+      int n;
+      while ((n = input.read(buffer)) != -1) {
+        length += n;
+        if (length > CalendarInterchange.MAX_FILE_BYTES || System.nanoTime() > deadline)
+          throw new IOException("Calendar stage exceeded its processing budget");
+        digest.update(buffer, 0, n);
+      }
+    }
+    if (!expected.equals(HexFormat.of().formatHex(digest.digest())))
+      throw new IOException("Reviewed calendar source changed");
+  }
+
   private List<ItemResult> classify(
       UUID actor,
       UUID destination,
       CalendarInterchange.IndexedFile items,
       String component,
-      boolean write)
+      boolean write,
+      MessageDigest resources)
       throws IOException {
     List<ItemResult> result = new ArrayList<>();
     long resourceBytes = 0;
     for (int n = 0; n < items.size(); n++) {
       var item = interchange.item(items, n, component);
+      byte[] content = item.content();
+      // Bind resource boundaries as well as bytes. Destination conflicts are re-evaluated.
+      resources.update(java.nio.ByteBuffer.allocate(Integer.BYTES).putInt(content.length).array());
+      resources.update(content);
       if (item.rejection().isEmpty()) {
-        resourceBytes += item.content().length;
+        resourceBytes += content.length;
         if (resourceBytes > PortabilityStorage.FILE_BYTES)
           throw new StoreException(StoreException.Kind.LIMIT);
       }
@@ -257,7 +310,7 @@ public class PortabilityService {
                 item.uid());
         if (!existing.isEmpty()) {
           var stored = calendars.get(actor, destination, existing.getFirst());
-          boolean same = Arrays.equals(stored.content(), item.content());
+          boolean same = Arrays.equals(stored.content(), content);
           status = same ? "Skipped" : "Conflicting";
           explanation =
               same
@@ -271,7 +324,7 @@ public class PortabilityService {
                 actor,
                 destination,
                 "import-" + UUID.randomUUID() + ".ics",
-                item.content(),
+                content,
                 WriteCondition.create());
         }
       }

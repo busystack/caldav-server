@@ -75,6 +75,15 @@ returns to it from the portability page or a failed replacement upload. The link
 is shown only after current MFA and destination access checks. Retained report metadata has a separate 32 MiB
 aggregate bound. Expiration or cancellation removes the private data.
 
+The server checks the multipart byte count during upload. The preview retains two
+private SHA-256 digests, one for the complete upload and one for the ordered,
+length-delimited calendar resources. Confirmation checks the source before
+processing and the resources before commit. A truncated file can still end with
+a complete calendar. It must never cause an unreviewed partial import.
+If temporary storage changes or becomes unreadable, confirmation returns HTTP 503
+and rolls back the import. Discard an inconsistent preview and upload the
+original file again. A failed replacement upload leaves the prior preview intact.
+
 Confirmation requires the checkbox, current account state, recent MFA and current
 destination write permission again. The service takes the existing DAV
 namespace/collection locks, claims the preview exclusively and reclassifies

@@ -57,6 +57,7 @@ class PortalManagementIT {
   @Autowired AdministrationService administration;
   @Autowired SharingManagementService sharing;
   @Autowired PortabilityService portability;
+  @Autowired ImportStaging importStaging;
   @Autowired PortabilityStorage portabilityStorage;
   @Autowired org.busystack.caldav.calendar.CalendarInterchange interchange;
   @Autowired AccountService accounts;
@@ -1655,6 +1656,127 @@ class PortalManagementIT {
       assertThat(List.of(one.get(), two.get())).containsExactlyInAnyOrder(200, 409);
     }
     assertThat(calendars.metadataBatch(owner, collection, "", 10)).hasSize(1);
+  }
+
+  @Test
+  void changedImportFileCannotPublishEvenIfItStillContainsValidCalendars() throws Exception {
+    var browser = browser(owner, true);
+    var authentication = auth(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    var before = calendars.collection(owner, collection);
+    byte[] reviewed =
+        (calendarBody("first") + calendarBody("second")).getBytes(StandardCharsets.UTF_8);
+    var preview = portability.preview(authentication, collection, reviewed);
+    assertThat(preview.ready()).isEqualTo(2);
+    var staged = importStaging.owned(preview.token(), owner, accounts.find(owner).securityEpoch());
+    String path = "/portability/import/" + preview.token();
+    for (byte[] changed :
+        List.of(
+            event("first"),
+            (calendarBody("first") + calendarBody("forged")).getBytes(StandardCharsets.UTF_8))) {
+      Files.write(staged.path(), changed);
+      var failure = post(browser, path, Map.of("_csrf", csrf, "confirmed", "true"));
+      assertThat(failure.statusCode()).isEqualTo(503);
+      assertThat(failure.body())
+          .contains("Temporary calendar storage")
+          .doesNotContain("DTSTART", "forged");
+      assertThat(calendars.collection(owner, collection)).isEqualTo(before);
+      assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+      assertThat(staged.state()).isEqualTo(ImportStaging.State.AVAILABLE);
+    }
+    Files.write(staged.path(), reviewed);
+    assertThat(post(browser, path, Map.of("_csrf", csrf, "confirmed", "true")).statusCode())
+        .isEqualTo(200);
+    assertThat(calendars.metadataBatch(owner, collection, "", 10))
+        .extracting(CalendarStore.Metadata::uid)
+        .containsExactlyInAnyOrder("first", "second");
+    assertThat(staged.state()).isEqualTo(ImportStaging.State.CONSUMED);
+    assertThat(Files.exists(staged.path())).isFalse();
+  }
+
+  @Test
+  void incompleteMultipartInputCannotReplaceTheReviewedImport() throws Exception {
+    var authentication = auth(owner, true);
+    byte[] first = event("first");
+    var valid = portability.preview(authentication, collection, first);
+    long reserved = portabilityStorage.reservedBytes();
+    for (int length : List.of(first.length - 1, first.length + event("second").length)) {
+      assertThatThrownBy(
+              () ->
+                  portability.preview(
+                      authentication, collection, new java.io.ByteArrayInputStream(first), length))
+          .isInstanceOf(java.io.IOException.class);
+      assertThat(portability.currentToken(authentication)).isEqualTo(valid.token());
+      assertThat(portabilityStorage.reservedBytes()).isEqualTo(reserved);
+      assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+    }
+    portability.cancel(authentication, valid.token());
+  }
+
+  @Test
+  void storedEofAndInPlaceChangeAfterIndexingRollbackTheWholeImport() throws Exception {
+    var browser = browser(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    var authentication = auth(owner, true);
+    byte[] original =
+        (calendarBody("first") + calendarBody("second")).getBytes(StandardCharsets.UTF_8);
+    var before = calendars.collection(owner, collection);
+    var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+    jdbc.execute(
+        "CREATE FUNCTION pause_import() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.uid='first' THEN PERFORM pg_advisory_xact_lock(75322041); END IF; RETURN NEW; END $$");
+    jdbc.execute(
+        "CREATE TRIGGER pause_import AFTER INSERT ON calendar_resources FOR EACH ROW EXECUTE FUNCTION pause_import()");
+    try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      for (byte[] changed :
+          List.of(
+              event("first"),
+              (calendarBody("first") + calendarBody("forged")).getBytes(StandardCharsets.UTF_8))) {
+        var preview = portability.preview(authentication, collection, original);
+        var staged =
+            importStaging.owned(preview.token(), owner, accounts.find(owner).securityEpoch());
+        var pending =
+            transaction.execute(
+                status -> {
+                  jdbc.execute("SELECT pg_advisory_xact_lock(75322041)");
+                  int pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                  var request =
+                      workers.submit(
+                          () ->
+                              post(
+                                  browser,
+                                  "/portability/import/" + preview.token(),
+                                  Map.of("_csrf", csrf, "confirmed", "true")));
+                  // The request has verified the upload and inserted its first resource. Its second
+                  // indexed read must either return the reviewed bytes or abort the transaction.
+                  org.awaitility.Awaitility.await()
+                      .atMost(Duration.ofSeconds(30))
+                      .until(
+                          () ->
+                              jdbc.queryForObject(
+                                  "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE ?=ANY(pg_blocking_pids(pid)))",
+                                  Boolean.class,
+                                  pid));
+                  try {
+                    Files.write(staged.path(), changed);
+                  } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                  }
+                  return request;
+                });
+        var response = pending.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+        assertThat(response.body())
+            .contains("Temporary calendar storage")
+            .doesNotContain("DTSTART", "forged");
+        assertThat(calendars.collection(owner, collection)).isEqualTo(before);
+        assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+        assertThat(staged.state()).isEqualTo(ImportStaging.State.AVAILABLE);
+        portability.cancel(authentication, preview.token());
+      }
+    } finally {
+      jdbc.execute("DROP TRIGGER pause_import ON calendar_resources");
+      jdbc.execute("DROP FUNCTION pause_import()");
+    }
   }
 
   @Test

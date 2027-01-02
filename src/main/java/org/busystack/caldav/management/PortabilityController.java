@@ -70,11 +70,12 @@ public class PortabilityController {
         || request.getFiles("file").size() != 1
         || request.getParameterMap().values().stream().anyMatch(values -> values.length != 1))
       throw FormValidation.field("file", "Choose an iCalendar file to validate and preview.");
-    if (file.getSize() > CalendarInterchange.MAX_FILE_BYTES)
+    long expectedLength = file.getSize();
+    if (expectedLength > CalendarInterchange.MAX_FILE_BYTES)
       throw new org.busystack.caldav.storage.StoreException(
           org.busystack.caldav.storage.StoreException.Kind.LIMIT);
     try (var input = file.getInputStream()) {
-      var report = portability.preview(auth, destination, input);
+      var report = portability.preview(auth, destination, input, expectedLength);
       return "redirect:/portability/import/" + report.token();
     }
   }
