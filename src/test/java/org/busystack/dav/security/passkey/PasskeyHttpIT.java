@@ -224,6 +224,17 @@ class PasskeyHttpIT {
   }
 
   @Test
+  void rsaModulusIsCheckedBeforeSavingAnOtherwiseValidRegistration() throws Exception {
+    var browser = transport.passwordLogin("signed-owner", PASSWORD);
+    var rejected = transport.registration(browser, "short-rsa");
+    assertThat(rejected.response().statusCode()).isEqualTo(400);
+    assertThat(saved(rejected.credential())).isNull();
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM user_credentials", Long.class)).isZero();
+    var accepted = transport.enroll(browser, "RS256");
+    assertThat(saved(accepted)).isNotNull();
+  }
+
+  @Test
   void everyAdvertisedSignatureAlgorithmRegistersAndVerifiesRealAssertions() throws Exception {
     for (var variant :
         Map.of("signed-owner", "ES256", "signed-recipient", "RS256", "signed-admin", "EdDSA")

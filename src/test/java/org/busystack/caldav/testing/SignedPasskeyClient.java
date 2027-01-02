@@ -148,7 +148,7 @@ public final class SignedPasskeyClient implements AutoCloseable {
   }
 
   public Registration registration(HttpClient browser, String mode) throws Exception {
-    return registration(browser, mode, "ES256");
+    return registration(browser, mode, mode.equals("short-rsa") ? "RS256" : "ES256");
   }
 
   private Registration registration(HttpClient browser, String mode, String algorithm)
@@ -160,7 +160,7 @@ public final class SignedPasskeyClient implements AutoCloseable {
     var generator =
         KeyPairGenerator.getInstance(
             algorithm.equals("RS256") ? "RSA" : algorithm.equals("EdDSA") ? "Ed25519" : "EC");
-    if (algorithm.equals("RS256")) generator.initialize(2048);
+    if (algorithm.equals("RS256")) generator.initialize(mode.equals("short-rsa") ? 2048 : 3072);
     else if (algorithm.equals("ES256")) generator.initialize(new ECGenParameterSpec("secp256r1"));
     KeyPair key = generator.generateKeyPair();
     long coseAlgorithm = algorithm.equals("RS256") ? -257 : algorithm.equals("EdDSA") ? -8 : -7;
