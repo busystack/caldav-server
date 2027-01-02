@@ -53,11 +53,16 @@ async function verifySyncDepth(page, base, encoded) {
   assert.match(id, /^[0-9a-f-]{36}$/);
   const path = '/dav/calendars/' + id + '/depth-probe-' + randomUUID() + '/';
   assert.equal((await call(base, path, {method: 'MKCALENDAR', headers})).status, 201);
+  await checkSyncDepth(base, path, headers, call);
+}
+
+export async function checkSyncDepth(base, path, headers, send, report = console.log) {
+  let primary;
   try {
     const body = '<D:sync-collection xmlns:D="DAV:"><D:sync-token/><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>';
     const observed = {};
     for (const depth of [undefined, '0', '1']) {
-      const response = await call(base, path, {method: 'REPORT', headers: {...headers, ...(depth === undefined ? {} : {Depth: depth})}, body});
+      const response = await send(base, path, {method: 'REPORT', headers: {...headers, ...(depth === undefined ? {} : {Depth: depth})}, body});
       observed[depth === undefined ? 'missing' : depth] = response.status;
     }
     assert.equal(observed.missing, 207);
@@ -65,11 +70,19 @@ async function verifySyncDepth(page, base, encoded) {
     const expected = process.env.BUSYSTACK_SYNC_DEPTH_EXPECTED;
     assert.ok(expected === 'true' || expected === 'false', 'Calling harness must record the intended configuration');
     assert.equal(observed['1'], expected === 'true' ? 207 : 400);
-    const other = await call(base, path, {method: 'REPORT', headers: {...headers, Depth: '1'}, body: body.replace('<D:sync-level>1</D:sync-level>', '<D:sync-level>2</D:sync-level>')});
+    const other = await send(base, path, {method: 'REPORT', headers: {...headers, Depth: '1'}, body: body.replace('<D:sync-level>1</D:sync-level>', '<D:sync-level>2</D:sync-level>')});
     assert.ok([400, 403].includes(other.status));
-    console.log('DAV_SYNC_CONFIGURATION=' + JSON.stringify({configurationInput: process.env.BUSYSTACK_SYNC_DEPTH_INPUT,
+    report('DAV_SYNC_CONFIGURATION=' + JSON.stringify({configurationInput: process.env.BUSYSTACK_SYNC_DEPTH_INPUT,
       observedDepthStatus: observed, depthOneWithOtherSyncLevelStatus: other.status, allowSyncDepthOne: observed['1'] === 207}));
-  } finally {
-    assert.equal((await call(base, path, {method: 'DELETE', headers})).status, 204);
+  } catch (error) {
+    primary = error;
   }
+  try {
+    assert.equal((await send(base, path, {method: 'DELETE', headers})).status, 204);
+  } catch (cleanup) {
+    if (!primary) throw cleanup;
+    throw new AggregateError([primary, cleanup],
+      'Sync REPORT failed: ' + primary.message + ' and DELETE failed: ' + cleanup.message);
+  }
+  if (primary) throw primary;
 }

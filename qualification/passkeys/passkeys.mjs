@@ -1,3 +1,4 @@
+import {browserContext,verifyRequestLimits} from './pacing.mjs';
 import {createLegacyTasks,replaceApplication,prepareOrganizationUpgrade,verifyOrganizationUpgrade} from './upgrade.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {qualifyImportProcessInterruption} from './portability-crash.mjs';
@@ -30,7 +31,7 @@ const browser = await chromium.launch({headless: true});
 console.log('PLAYWRIGHT_VERSION=1.61.1');
 console.log('CHROMIUM_VERSION=' + browser.version());
 try {
-  let context = await browser.newContext();
+  let context = await browserContext(browser);
   let page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -160,6 +161,7 @@ try {
   await assertRejectedPasskey(page,base);
   console.log('DISABLED_SESSION_AND_PASSKEY_PASSED');
   }
+  verifyRequestLimits();
 } catch (error) {
   let diagnostic = String(error.stack || error);
   for (const value of privateValues) diagnostic = diagnostic.replaceAll(value, '[redacted]');

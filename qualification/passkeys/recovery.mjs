@@ -1,3 +1,4 @@
+import {browserContext} from './pacing.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {openCollection,provisionAccount,grantDirect,revokeDirect} from './portal-helpers.mjs';
 import assert from 'node:assert/strict';
@@ -119,7 +120,7 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   await qualifyOAuth(page, base, privateValues, administratorPage,
     {clientId: grant.clientId, clientName: 'Browser Native Restore', existingClient: true});
   // Recover a second principal through its real browser factor enrollment, then enforce its restored READ grant.
-  const readerContext = await page.context().browser().newContext();
+  const readerContext = await browserContext(page.context().browser());
   const readerPage = await readerContext.newPage();
   const readerCdp = await readerContext.newCDPSession(readerPage);
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId, enabled: false});

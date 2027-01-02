@@ -1,3 +1,4 @@
+import {browserContext} from './pacing.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {createCollection} from './portal-helpers.mjs';
 import {navigateAfterEndpointReady} from './navigation.mjs';
@@ -83,7 +84,7 @@ export async function primaryCannotMutate(page, base) {
 }
 
 export async function newFederatedUser(browser, base, privateValues) {
-  const context = await browser.newContext();
+  const context = await browserContext(browser);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');

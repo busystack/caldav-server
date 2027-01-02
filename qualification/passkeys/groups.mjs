@@ -1,3 +1,4 @@
+import {browserContext} from './pacing.mjs';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {createCollection,openCollection,provisionAccount,prefixOf,grantDirect,revokeDirect,captureWorkflow,expectFieldError} from './portal-helpers.mjs';
@@ -100,7 +101,7 @@ export async function qualifyGroups(page,base,privateValues) {
   assert.equal(await page.getByText('Disabled',{exact:true}).count(),1);
   await page.goto(base+'/admin/accounts?q='+encodeURIComponent(member)+'&status=disabled');
   assert.equal(await page.locator('tbody tr').count(),1);
-  const disabledContext=await page.context().browser().newContext();
+  const disabledContext=await browserContext(page.context().browser());
   try {
     const disabledPage=await disabledContext.newPage();
     await disabledPage.goto(base+'/login');

@@ -1,3 +1,4 @@
+import {browserContext} from './pacing.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -39,7 +40,7 @@ export async function qualifyAccountRecovery({page, base, privateValues, adminis
   await page.goto(base + '/security/recovery');
   for (const code of codes) assert.ok(!(await page.content()).includes(code), 'Recovery codes must not reappear in settings');
   await signOut(page, base);
-  const anonymousContext = await page.context().browser().newContext();
+  const anonymousContext = await browserContext(page.context().browser());
   try {
     const anonymous = await anonymousContext.newPage();
     await anonymous.goto(base + '/login');

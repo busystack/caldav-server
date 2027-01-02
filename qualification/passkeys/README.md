@@ -13,6 +13,13 @@ python3 qualification/passkeys/run.py --application-image "busystack-caldav:$(py
 
 Run local browser profiles sequentially, after other Docker qualification jobs finish. These fixtures use host networking: another fixture creating or removing Docker network interfaces can interrupt Chromium navigation with `net::ERR_NETWORK_CHANGED`, including an OIDC redirect. Keep networking stable for the whole profile rather than retrying authentication callbacks or relaxing assertions. CI matrix jobs have separate hosts.
 
+In the proxy profiles, all browser contexts, web assets and Node DAV requests
+share one client IP address. The fixture spaces initial request dispatches by
+at least 80 ms to leave headroom for redirects and health checks under the
+deployed 30 requests per second policy. A 429 response fails qualification.
+The fixture sends each DAV request once, and reports both the original failure
+and an unsuccessful collection cleanup when they occur together.
+
 The default profile uses direct embedded TLS at the hostname root. `--context-path /team` tests embedded TLS under a servlet prefix. `--proxy` uses the pinned non-root Nginx fixture with TLS termination, preserved `/team` paths, host-root CalDAV discovery and RFC 8414 metadata mapping, private management routes and bounded declared/chunked bodies. The ordinary production Compose deployment still consists of the application and PostgreSQL.
 
 The checks cover password-only mutation denial; actual passkey enrollment/assertion and MFA session rotation; a collection explicitly selecting and displaying `VTODO`; named DAV credential issuance, display-once semantics and revocation; administrator-controlled public native client registration; real browser authorization/consent with S256 PKCE and a cookie-authenticated missing-CSRF denial; ordinary recovery-code issuance/display-once, anonymous denial, recent-primary use, replay rejection, access reset and fresh factor enrollment; code exchange without a client secret; refresh rotation and grant revocation; JDBC browser-session and passkey persistence across JVM restart; and disabled-session/passkey rejection. Authentication of `/dav/missing` proves routing and credential enforcement, not calendar/task content synchronization.

@@ -1,10 +1,12 @@
+import {beforeRequest,recordStatus} from './pacing.mjs';
 import {request} from 'node:https';
 import {readFileSync} from 'node:fs';
 
 // The temporary CA is scoped to this client; system/production trust is never changed.
-export function call(base, path, {method = 'GET', headers = {}, form, body} = {}) {
+export async function call(base, path, {method = 'GET', headers = {}, form, body} = {}) {
   if (form !== undefined && body !== undefined) throw new Error('Specify form or body, not both');
   const data = body === undefined ? (form === undefined ? undefined : new URLSearchParams(form).toString()) : body;
+  await beforeRequest();
   return new Promise((resolve, reject) => {
     const outgoing = request(new URL(base + path), {
       method,
@@ -15,6 +17,7 @@ export function call(base, path, {method = 'GET', headers = {}, form, body} = {}
         'Content-Length': Buffer.byteLength(data)
       })}
     }, incoming => {
+      recordStatus(incoming.statusCode);
       const chunks = [];
       let bytes = 0;
       incoming.on('data', value => {
