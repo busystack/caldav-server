@@ -1,0 +1,88 @@
+{
+  "version": "0.2.1",
+  "status": "passed",
+  "qualificationKind": "real-desktop-editors-over-trusted-https",
+  "recordedAt": "2027-01-02T03:11:03.729675+00:00",
+  "runtimeVerificationCommit": "75efa2389a2682cb49dc8699e96163163ed3a381",
+  "jarSha256": "a2f1357f489ed2d12cd2416352834b924639c6c8086cd2d5e634c68487867d64",
+  "localTestedImageId": "sha256:60e5004821700e99897cd2aeb3ee45e1e22ada5d0d88576839e83ff8e1ae6c78",
+  "imageConfigDigest": "sha256:5b8651f83c8db8ffaf2bcdeba04cb8ccb6be34c5286bacb709c78d2b7e7b51ba",
+  "runtimeInputs": {
+    "Dockerfile": "33da06851f429eebade073fc6d6b76f0b5ace9c4a6ce6645559c73deaa110480",
+    "compose.yaml": "1e34d7ee066e2e77500294b436ff433644cd4cdb1d7ea7b657f208cafe2f014d"
+  },
+  "clients": {
+    "thunderbird-system-vancouver": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "America/Vancouver",
+      "systemSelection": true,
+      "operations": [
+        "Native calendar wizard and credential prompt on trusted HTTPS",
+        "Timed series creation in the item editor with three daily occurrences",
+        "Series edit, detached occurrence edit and direct CalDAV readback",
+        "Restart the same profile, reopen the item and check If-Match against the previous ETag",
+        "Create a task in the editor, complete it through the native provider and verify the stored status",
+        "Delete the series and task through the native provider and verify empty collections"
+      ],
+      "evidenceSha256": "d8181e4c1b00051c57f45c222f5968b203b645c1c072962fabb4350846881af7"
+    },
+    "thunderbird-explicit-vancouver": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "America/Vancouver",
+      "systemSelection": false,
+      "operations": [
+        "Native calendar wizard and credential prompt on trusted HTTPS",
+        "Timed series creation in the item editor with three daily occurrences",
+        "Series edit, detached occurrence edit and direct CalDAV readback",
+        "Restart the same profile, reopen the item and check If-Match against the previous ETag",
+        "Create a task in the editor, complete it through the native provider and verify the stored status",
+        "Delete the series and task through the native provider and verify empty collections"
+      ],
+      "evidenceSha256": "d23852b44501f0f60a6f0ec8a9c360a29b0af8d4daec2bd1be0e39a7dc7f064f"
+    },
+    "thunderbird-explicit-berlin": {
+      "status": "passed",
+      "client": "Thunderbird",
+      "version": "159.0",
+      "buildId": "20261026161902",
+      "effectiveTimeZone": "Europe/Berlin",
+      "systemSelection": false,
+      "operations": [
+        "Native calendar wizard and credential prompt on trusted HTTPS",
+        "Timed series creation in the item editor with three daily occurrences",
+        "Series edit, detached occurrence edit and direct CalDAV readback",
+        "Restart the same profile, reopen the item and check If-Match against the previous ETag",
+        "Create a task in the editor, complete it through the native provider and verify the stored status",
+        "Delete the series and task through the native provider and verify empty collections"
+      ],
+      "evidenceSha256": "1605f14a6eca8c53cd75fd776f61cee3bc9603ec1c9cd3153f04110ddb33261c"
+    },
+    "gnome-vancouver": {
+      "status": "passed",
+      "client": "GNOME Calendar",
+      "version": "50.0-1",
+      "edsVersion": "3.56.2-8",
+      "effectiveTimeZone": "America/Vancouver",
+      "operations": [
+        "GNOME Calendar wizard and EDS connection over trusted HTTPS with a disposable Vancouver profile",
+        "Create a timed event in the native editor, then change its time and save a three-occurrence daily series",
+        "Verify changed ETag and all three UTC intervals against the embedded Vancouver observance using CalDAV REPORT",
+        "Restart the application server and GNOME Calendar, reopen the series and verify the original edited representation and ETag",
+        "Delete the entire series in the editor, verify HTTP 404 and unchanged ETags of both other event resources"
+      ],
+      "wizardEvidenceSha256": "d928f38f08ba8dea5e8a098ec8744d284ce24a8440636a09cd2459a440a92e3e",
+      "editorEvidenceSha256": "0ef8e0538afdb390b80162a442cc6b1de8437c1c666c9ce3dcb166b505ee714e"
+    }
+  },
+  "limitations": [
+    "Each run used a disposable local test profile on Linux AMD64. The server used the explicitly enabled synchronization and observance compatibility settings.",
+    "Thunderbird used native editors with automated Marionette driver input. Task completion and final deletion used its native provider.",
+    "The test CA and virtual authenticator belonged only to the private deployment. No physical passkeys or public DNS infrastructure were tested."
+  ]
+}
