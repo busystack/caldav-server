@@ -12,12 +12,12 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class PortalController {
   private final PortalService portal;
   private final GroupService groups;
-  private final org.busystack.caldav.security.IssuanceIntents intents;
+  private final org.busystack.dav.security.IssuanceIntents intents;
 
   public PortalController(
       PortalService portal,
       GroupService groups,
-      org.busystack.caldav.security.IssuanceIntents intents) {
+      org.busystack.dav.security.IssuanceIntents intents) {
     this.portal = portal;
     this.groups = groups;
     this.intents = intents;
@@ -161,7 +161,7 @@ public class PortalController {
     UUID selected = credentialResource(from, resource);
     connectionResource(portal, auth, selected, model);
     model.addAttribute("credentialPage", portal.credentials(auth, page));
-    org.busystack.caldav.security.IssuancePages.protect(response);
+    org.busystack.dav.security.IssuancePages.protect(response);
     if (!prepare) return "credentials";
     try {
       model.addAttribute(
@@ -169,10 +169,10 @@ public class PortalController {
           intents
               .prepare(
                   auth,
-                  org.busystack.caldav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD,
+                  org.busystack.dav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD,
                   issuanceContext(client, from, selected))
               .id());
-    } catch (org.busystack.caldav.security.IssuanceIntents.Unavailable unavailable) {
+    } catch (org.busystack.dav.security.IssuanceIntents.Unavailable unavailable) {
       if (!unavailable.busy()) throw unavailable;
       response.setStatus(503);
       model.addAttribute("issuanceMessage", unavailable.getMessage());

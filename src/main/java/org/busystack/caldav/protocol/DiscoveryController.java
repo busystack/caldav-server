@@ -1,6 +1,6 @@
 package org.busystack.caldav.protocol;
 
-import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.config.DeploymentProperties;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,6 +15,9 @@ public class DiscoveryController {
 
   @RequestMapping("/.well-known/caldav")
   ResponseEntity<Void> discover() {
-    return ResponseEntity.status(308).location(java.net.URI.create(deployment.davRoot())).build();
+    return ResponseEntity.status(308)
+        .header("Cache-Control", "no-cache")
+        .location(java.net.URI.create(deployment.davRoot()))
+        .build();
   }
 }

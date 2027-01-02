@@ -4,12 +4,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.busystack.caldav.security.RecentAuthentication;
-import org.busystack.caldav.security.session.SessionSecurity;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavMutationLock;
 import org.busystack.caldav.storage.StoreException;
 import org.busystack.caldav.xml.XmlCharacters;
+import org.busystack.dav.security.RecentAuthentication;
+import org.busystack.dav.security.session.SessionSecurity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -149,9 +149,9 @@ public class GroupService {
         != 1) throw new StoreException(StoreException.Kind.PRECONDITION);
     audit.targeted(
         actor,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         group,
         null);
   }
@@ -181,7 +181,7 @@ public class GroupService {
     UUID actor = administrator(auth);
     requireGroup(group);
     if (!confirmed)
-      throw org.busystack.caldav.management.FormValidation.field(
+      throw org.busystack.dav.management.FormValidation.field(
           "confirmed", "Confirm the effect on existing and future group access.");
     if (expectedGrants != null && !expectedGrants.equals(grantState(group)))
       throw new StoreException(StoreException.Kind.PRECONDITION);
@@ -214,7 +214,7 @@ public class GroupService {
                 member);
     if (changed != 1) {
       if (add)
-        throw org.busystack.caldav.management.FormValidation.conflict(
+        throw org.busystack.dav.management.FormValidation.conflict(
             "username", "This account already belongs to the group. Review the current members.");
       throw new StoreException(StoreException.Kind.PRECONDITION);
     }
@@ -223,10 +223,10 @@ public class GroupService {
     audit.targeted(
         actor,
         add
-            ? org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_MEMBER_ADDED
-            : org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_MEMBER_REMOVED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+            ? org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_MEMBER_ADDED
+            : org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_MEMBER_REMOVED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         group,
         member);
   }
@@ -271,13 +271,13 @@ public class GroupService {
   private final JdbcTemplate jdbc;
   private final SessionSecurity sessions;
   private final CalendarStore calendars;
-  private final org.busystack.caldav.security.audit.SecurityAudit audit;
+  private final org.busystack.dav.security.audit.SecurityAudit audit;
 
   public GroupService(
       JdbcTemplate jdbc,
       SessionSecurity sessions,
       CalendarStore calendars,
-      org.busystack.caldav.security.audit.SecurityAudit audit) {
+      org.busystack.dav.security.audit.SecurityAudit audit) {
     this.jdbc = jdbc;
     this.sessions = sessions;
     this.calendars = calendars;
@@ -374,9 +374,9 @@ public class GroupService {
           "INSERT INTO sharing_group_members(group_id,account_id) VALUES (?,?)", id, member);
     audit.targeted(
         actor,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_CREATED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_CREATED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         id,
         null);
     audit.membershipDelta(actor, id, Set.of(), members);
@@ -419,9 +419,9 @@ public class GroupService {
     audit.membershipDelta(actor, group, Set.copyOf(existing), desired);
     audit.targeted(
         actor,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_UPDATED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         group,
         null);
   }
@@ -442,9 +442,9 @@ public class GroupService {
     jdbc.query("SELECT set_config('busystack.defer_dav_bindings','off',true)", rs -> {});
     audit.targeted(
         actor,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_DELETED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_DELETED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         group,
         null);
   }
@@ -466,9 +466,10 @@ public class GroupService {
           collection,
           group);
     else {
-      if (!Set.of("READ", "WRITE").contains(permission))
-        throw org.busystack.caldav.management.FormValidation.field(
-            "permission", "Choose read-only, read and write, or remove the group grant.");
+      if (!Set.of("FREE_BUSY", "READ", "WRITE").contains(permission))
+        throw org.busystack.dav.management.FormValidation.field(
+            "permission",
+            "Choose free/busy only, read-only, read and write, or remove the group grant.");
       jdbc.update(
           "INSERT INTO collection_group_members(collection_id,group_id,permission) VALUES (?,?,?) ON CONFLICT(collection_id,group_id) DO UPDATE SET permission=EXCLUDED.permission",
           collection,
@@ -477,9 +478,9 @@ public class GroupService {
     }
     audit.targeted(
         actor,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.GROUP_SHARING_CHANGED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.GROUP,
+        org.busystack.dav.security.audit.SecurityAudit.Action.GROUP_SHARING_CHANGED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.GROUP,
         group,
         null);
   }
@@ -504,7 +505,7 @@ public class GroupService {
           jdbc.queryForList(
               "SELECT id FROM accounts WHERE username=? AND enabled", UUID.class, username);
       if (found.size() != 1)
-        throw org.busystack.caldav.management.FormValidation.field(
+        throw org.busystack.dav.management.FormValidation.field(
             "username", "Enter the exact username of an active account.");
       members.add(found.getFirst());
     }
@@ -549,13 +550,13 @@ public class GroupService {
             name,
             except,
             except)))
-      throw org.busystack.caldav.management.FormValidation.conflict(
+      throw org.busystack.dav.management.FormValidation.conflict(
           "name", "This group name is already in use. Choose another name.");
   }
 
   private static void validateName(String name) {
     if (name == null || name.isBlank() || name.length() > 200 || !XmlCharacters.valid(name))
-      throw org.busystack.caldav.management.FormValidation.field(
+      throw org.busystack.dav.management.FormValidation.field(
           "name", "Use a group name of 1–200 characters.");
   }
 

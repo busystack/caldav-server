@@ -26,7 +26,7 @@
     <label for="setup-password">Administrator password</label>
     <input id="setup-password" name="password" type="password" autocomplete="new-password" required
            th:attr="aria-invalid=${fieldErrors != null and fieldErrors.containsKey('password') ? 'true' : null},aria-describedby=${fieldErrors != null and fieldErrors.containsKey('password') ? 'password-help setup-password-error' : 'password-help'}">
-    <p id="password-help">Use at least 14 Unicode characters and at most 72 UTF-8 bytes.</p>
+    <p id="password-help">Use 14 to 256 Unicode characters. Avoid common or service-related passwords.</p>
     <p th:replace="~{fragments/layout :: fieldError('setup','password')}"></p>
     <label for="setup-confirmation">Confirm password</label>
     <input id="setup-confirmation" name="confirmation" type="password" autocomplete="new-password" required

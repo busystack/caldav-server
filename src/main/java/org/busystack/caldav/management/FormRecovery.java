@@ -2,8 +2,8 @@ package org.busystack.caldav.management;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
-import org.busystack.caldav.security.RecentAuthentication;
 import org.busystack.caldav.sharing.GroupService;
+import org.busystack.dav.security.RecentAuthentication;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import org.springframework.ui.Model;
@@ -17,7 +17,7 @@ public final class FormRecovery {
   private final GroupService groups;
   private final PortabilityService portability;
   private final SharingManagementService sharing;
-  private final org.busystack.caldav.security.oauth.OAuthClientService oauthClients;
+  private final org.busystack.dav.security.oauth.OAuthClientService oauthClients;
 
   public FormRecovery(
       ManagementService management,
@@ -26,7 +26,7 @@ public final class FormRecovery {
       GroupService groups,
       PortabilityService portability,
       SharingManagementService sharing,
-      org.busystack.caldav.security.oauth.OAuthClientService oauthClients) {
+      org.busystack.dav.security.oauth.OAuthClientService oauthClients) {
     this.management = management;
     this.portal = portal;
     this.administration = administration;

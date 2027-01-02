@@ -13,11 +13,13 @@ redirect URIs. Changes require both factors within the last ten minutes, enforce
 by the service as well as the browser boundary. Registration is administrator
 controlled; there is no unrestricted dynamic registration endpoint.
 
-Native applications are public clients: authentication method `none`, no client
-secret, authorization code plus S256 PKCE, and scope `dav`. The scope permits the
-user's existing DAV permissions; it does not grant access to another user's
-private collections or administration. The server requires consent and recent MFA
-before authorizing an application, including when earlier consent is reusable.
+Native applications use public client authentication method `none`, authorization
+code with S256 PKCE, and scope `dav`. The scope is limited to the user's existing
+DAV permissions. The public client ID alone cannot prove which application
+started the request. Every authorization requires recent MFA and a new consent
+decision. Check the registered name and ID, requested access and lifetime before
+approving. Denying the request leaves existing grants unchanged. Revoke those
+separately in Application grants.
 
 Accepted redirects are HTTPS URLs, HTTP IP-loopback URLs with a port, and
 application-owned reverse-domain schemes such as `org.example.calendar:/callback`.
@@ -41,8 +43,10 @@ in the system browser with `response_type=code`, the registered `client_id` and
 user signs in with a local password or the configured upstream OIDC provider and
 completes passkey verification before approving access. Exchange the returned code at `/oauth2/token` using form parameters
 `grant_type=authorization_code`, `client_id`, `redirect_uri`, `code`, and
-`code_verifier`. Do not send a fabricated native-client secret or the user's
-account password.
+`code_verifier`. Use a fresh, high-entropy verifier of 43–128 ASCII letters,
+digits or characters from `-._~`. The S256 challenge is the unpadded base64url
+encoding of its SHA-256 digest. Keep the verifier in the native client until the
+exchange. Do not send a fabricated native-client secret or the user's password.
 
 Send the resulting opaque access token as `Authorization: Bearer …` to DAV
 resources. Refresh using a form POST to `/oauth2/token` with

@@ -30,7 +30,8 @@ def inspect_jar(path, version=None):
             assert jar.read('META-INF/' + name) == (ROOT / name).read_bytes(), 'JAR missing/different ' + name
         assert jar.read('META-INF/licenses/ical4j-parser-BSD-3-Clause.txt') == (ROOT / 'src/main/resources/META-INF/licenses/ical4j-parser-BSD-3-Clause.txt').read_bytes()
         assert b'Spring' in jar.read('META-INF/licenses/spring-derived-schemas.txt')
-        assert b'allow-sync-depth-one: true' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR default differs from approved interoperability default'
+        assert b'allow-sync-depth-one: false' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR default differs from strict synchronization default'
+        assert b'repair-local-observance-until: false' in jar.read('BOOT-INF/classes/application.yaml'), 'Executable JAR must reject invalid local observance boundaries by default'
         for name in ('asm-9.7.1-copyright-and-license.txt','logback-LICENSE.txt','EPL-2.0.txt','LGPL-2.1.txt'):
             assert jar.read('META-INF/licenses/'+name)==(ROOT/'licenses'/name).read_bytes()
         bom = json.loads(jar.read('META-INF/sbom/application.cdx.json'))
@@ -42,8 +43,8 @@ def inspect_jar(path, version=None):
         if 'url' in project_license:
             assert project_license['url'] in ('https://www.apache.org/licenses/LICENSE-2.0','https://www.apache.org/licenses/LICENSE-2.0.txt'), 'Project SBOM license URL is incorrect'
         session=[c for c in bom['components'] if c.get('group')=='org.springframework.session']
-        assert len(session)==2 and all(c['version']=='4.1.1' for c in session)
-        assert all(any(l.get('license',{}).get('name')=='Broadcom Foundation License' for l in c['licenses']) for c in session), 'Original upstream POM metadata must remain traceable; do not silently relabel components'
+        assert len(session)==2 and all(c['version']=='4.1.2' for c in session)
+        assert all(any(l.get('license',{}).get('id')=='Apache-2.0' for l in c['licenses']) for c in session), 'Original upstream POM metadata must remain traceable; do not silently relabel components'
         dependencies = []
         for name in jar.namelist():
             if not name.startswith('BOOT-INF/lib/') or not name.endswith('.jar'):
@@ -51,8 +52,8 @@ def inspect_jar(path, version=None):
             with zipfile.ZipFile(io.BytesIO(jar.read(name))) as nested:
                 notices = {n: hashlib.sha256(nested.read(n)).hexdigest() for n in nested.namelist() if not n.endswith('/') and n.upper().split('/')[-1].startswith(('LICENSE','NOTICE','COPYING','COPYRIGHT'))}
             dependencies.append({'artifact': name.split('/')[-1], 'deliveredLicenseAndNoticeFiles': notices})
-        assert any(d['artifact'] == 'spring-session-core-4.1.1.jar' and d['deliveredLicenseAndNoticeFiles'] for d in dependencies)
-        assert any(d['artifact'] == 'spring-session-jdbc-4.1.1.jar' and d['deliveredLicenseAndNoticeFiles'] for d in dependencies)
+        assert any(d['artifact'] == 'spring-session-core-4.1.2.jar' and d['deliveredLicenseAndNoticeFiles'] for d in dependencies)
+        assert any(d['artifact'] == 'spring-session-jdbc-4.1.2.jar' and d['deliveredLicenseAndNoticeFiles'] for d in dependencies)
         return {'projectVersion': version, 'projectLicense': project_licenses, 'jarSha256': hashlib.sha256(Path(path).read_bytes()).hexdigest(), 'runtimeComponents': len(bom['components']), 'nestedArtifacts': dependencies}
 
 

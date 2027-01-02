@@ -1,6 +1,7 @@
 package org.busystack.caldav.management;
 
 import java.util.UUID;
+import org.busystack.dav.management.FormValidation;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -83,6 +84,7 @@ public class ManagementController {
       Authentication auth,
       @RequestParam(defaultValue = "") String label,
       @RequestParam int days,
+      @RequestParam(defaultValue = "false") boolean digest,
       @RequestParam(defaultValue = "generic") String client,
       @RequestParam(defaultValue = "security") String from,
       @RequestParam(required = false) UUID intent,
@@ -96,8 +98,13 @@ public class ManagementController {
     PortalController.connectionResource(portal, auth, selected, model);
     var result =
         management.issue(
-            auth, label, days, intent, PortalController.issuanceContext(client, from, selected));
-    org.busystack.caldav.security.IssuancePages.protect(response);
+            auth,
+            label,
+            days,
+            intent,
+            PortalController.issuanceContext(client, from, selected),
+            digest);
+    org.busystack.dav.security.IssuancePages.protect(response);
     if (result.secret() == null) {
       model.addAttribute("issuedId", result.credentialId());
       model.addAttribute(
@@ -106,6 +113,16 @@ public class ManagementController {
       return "issuance-receipt";
     }
     model.addAttribute("credential", result.secret());
+    if (digest) {
+      var connection = (DavConnectionAdvice.Connection) model.getAttribute("davConnection");
+      model.addAttribute(
+          "davConnection",
+          new DavConnectionAdvice.Connection(
+              connection.url(),
+              result.secret().username(),
+              connection.home(),
+              connection.compatibility()));
+    }
     return "issued-credential";
   }
 

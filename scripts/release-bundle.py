@@ -38,6 +38,8 @@ OPERATOR_DOCUMENTS = (
     'docs/adr/0001-protocol-engine.md',
     'docs/adr/0002-native-oauth-refresh.md',
     'docs/conformance.md',
+    'docs/protocol-operations.md',
+    'docs/requirements.tsv',
     'docs/ical4j-parser-patch.md',
     'docs/ical4j-timezone-patch.md',
     'docs/security-verification.md',

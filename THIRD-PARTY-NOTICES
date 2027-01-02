@@ -15,14 +15,13 @@ See META-INF/licenses/spring-derived-schemas.txt for original paths and changes.
 Do not edit already-applied migrations to adjust notices: additional notice
 material accompanies the immutable migrations.
 
-Spring Session core and JDBC 4.1.1 are Apache-2.0. Their published POM's
+Spring Session core and JDBC 4.1.2 ship under Apache-2.0. The earlier 4.1.1
+release supplied the schema references above. Its published POM's
 "Broadcom Foundation License" is an unintended release-tool metadata error
 confirmed and corrected by the maintainer in:
 https://github.com/spring-projects/spring-session/issues/3910
-The already-published POM cannot change; 4.1.2 was the correction milestone.
-The original POM declarations are retained in the SBOM. The Apache conclusion,
-actual JAR/license/POM hashes and maintainer evidence are recorded separately in
-docs/third-party-licenses.md; dependencies are neither altered nor suppressed.
+The 4.1.2 SBOM now records Apache-2.0 directly from dependency metadata.
+See docs/third-party-licenses.md for the historical correction.
 
 The executable archive retains every original nested dependency JAR, including
 its original license, copyright, third-party and NOTICE files. The generated

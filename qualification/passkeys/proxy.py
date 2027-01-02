@@ -61,6 +61,12 @@ def verify(base, ca):
         except urllib.error.HTTPError as failure:
             response = failure
         with response:
+            assert response.headers.get_all("Strict-Transport-Security") == ["max-age=31536000; includeSubDomains"]
+            assert response.headers.get_all("X-Content-Type-Options") == ["nosniff"]
+            assert response.headers.get_all("Referrer-Policy") == ["no-referrer"]
+            assert response.headers.get_all("Content-Security-Policy") == [
+                "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+            ]
             return response.status, response.headers, response.read(65536)
 
     status, headers, _ = call(origin + "/.well-known/caldav")

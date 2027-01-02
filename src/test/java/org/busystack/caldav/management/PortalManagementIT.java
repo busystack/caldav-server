@@ -9,11 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.*;
-import org.busystack.caldav.account.AccountService;
-import org.busystack.caldav.security.session.SessionSecurity;
 import org.busystack.caldav.sharing.GroupService;
 import org.busystack.caldav.storage.*;
 import org.busystack.caldav.testing.*;
+import org.busystack.dav.account.AccountService;
+import org.busystack.dav.management.FormValidation;
+import org.busystack.dav.security.session.SessionSecurity;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,17 +57,18 @@ class PortalManagementIT {
   @Autowired AdministrationService administration;
   @Autowired SharingManagementService sharing;
   @Autowired PortabilityService portability;
+  @Autowired ImportStaging importStaging;
   @Autowired PortabilityStorage portabilityStorage;
   @Autowired org.busystack.caldav.calendar.CalendarInterchange interchange;
   @Autowired AccountService accounts;
   @Autowired CalendarStore calendars;
   @Autowired DavStore dav;
   @Autowired GroupService groups;
-  @Autowired org.busystack.caldav.config.OperationalProblems problems;
+  @Autowired org.busystack.dav.config.OperationalProblems problems;
   @Autowired JdbcTemplate jdbc;
-  @Autowired org.busystack.caldav.security.IssuanceIntents issuance;
-  @Autowired org.busystack.caldav.security.recovery.RecoveryService recovery;
-  @Autowired org.busystack.caldav.security.oauth.OAuthClientService oauthClients;
+  @Autowired org.busystack.dav.security.IssuanceIntents issuance;
+  @Autowired org.busystack.dav.security.recovery.RecoveryService recovery;
+  @Autowired org.busystack.dav.security.oauth.OAuthClientService oauthClients;
 
   @Autowired
   org.springframework.session.SessionRepository<? extends org.springframework.session.Session>
@@ -111,7 +113,7 @@ class PortalManagementIT {
   @Test
   void concurrentIssuanceAndRecoveryGenerationRejectReplayAndStaleSets() throws Exception {
     var authentication = auth(owner, true);
-    var purpose = org.busystack.caldav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD;
+    var purpose = org.busystack.dav.security.IssuanceIntents.Purpose.APPLICATION_PASSWORD;
     var intent = issuance.prepare(authentication, purpose, "generic:security");
     assertThatThrownBy(
             () -> management.issue(authentication, "", 90, intent.id(), "generic:security"))
@@ -133,13 +135,13 @@ class PortalManagementIT {
       assertThat(java.util.stream.Stream.of(a, b).filter(result -> result.secret() != null))
           .hasSize(1);
     }
-    var recoveryPurpose = org.busystack.caldav.security.IssuanceIntents.Purpose.RECOVERY_CODES;
+    var recoveryPurpose = org.busystack.dav.security.IssuanceIntents.Purpose.RECOVERY_CODES;
     var left = issuance.prepare(authentication, recoveryPurpose, "");
     var right = issuance.prepare(authentication, recoveryPurpose, "");
     assertThat(recovery.issue(authentication, "127.0.0.1", left.id(), false).codes()).hasSize(10);
     assertThat(recovery.issue(authentication, "127.0.0.1", left.id(), false)).isNull();
     assertThatThrownBy(() -> recovery.issue(authentication, "127.0.0.1", right.id(), true))
-        .isInstanceOf(org.busystack.caldav.security.IssuanceIntents.Unavailable.class);
+        .isInstanceOf(org.busystack.dav.security.IssuanceIntents.Unavailable.class);
     assertThat(recovery.status(authentication).remaining()).isEqualTo(10);
   }
 
@@ -292,16 +294,16 @@ class PortalManagementIT {
 
   @Test
   void targetedAuditRetainsExistingCountAndAgePruning() {
-    var audit = new org.busystack.caldav.security.audit.SecurityAudit(jdbc);
+    var audit = new org.busystack.dav.security.audit.SecurityAudit(jdbc);
     jdbc.update(
         "INSERT INTO security_audit(account_id,action,outcome,target_type,target_id,occurred_at) SELECT ?, 'ACCOUNT_PROFILE_UPDATED','SUCCESS','ACCOUNT',?,now()-interval '31 days' FROM generate_series(1,10005)",
         admin,
         owner);
     audit.targeted(
         admin,
-        org.busystack.caldav.security.audit.SecurityAudit.Action.ACCOUNT_PROFILE_UPDATED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
-        org.busystack.caldav.security.audit.SecurityAudit.TargetType.ACCOUNT,
+        org.busystack.dav.security.audit.SecurityAudit.Action.ACCOUNT_PROFILE_UPDATED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.TargetType.ACCOUNT,
         owner,
         null);
     assertThat(jdbc.queryForObject("SELECT count(*) FROM security_audit", Long.class))
@@ -461,7 +463,7 @@ class PortalManagementIT {
                 "true",
                 "expectedGrants",
                 review.grantState()));
-    assertThat(stale.statusCode()).isEqualTo(412);
+    assertThat(stale.statusCode()).isEqualTo(409);
     assertThat(groups.members(auth(admin, true), group, "", 0).rows()).isEmpty();
     denied(() -> dav.permission(reader, collection));
   }
@@ -725,7 +727,7 @@ class PortalManagementIT {
                 "true",
                 "expectedGrants",
                 expected));
-    assertThat(rejected.statusCode()).isEqualTo(412);
+    assertThat(rejected.statusCode()).isEqualTo(409);
     assertThat(groups.members(auth(admin, true), group, "", 0).rows()).isEmpty();
   }
 
@@ -790,7 +792,7 @@ class PortalManagementIT {
     assertThat(pending.statusCode()).isEqualTo(303);
     sharing.direct(auth(owner, true), collection, "portal-reader", "WRITE", "READ");
     var outOfDate = resumeDraft(browser, pending, owner, false);
-    assertThat(outOfDate.statusCode()).isEqualTo(412);
+    assertThat(outOfDate.statusCode()).isEqualTo(409);
     assertThat(outOfDate.body()).contains(sharingPath);
     var current = get(browser, direct);
     assertThat(
@@ -822,7 +824,7 @@ class PortalManagementIT {
     var first = portability.preview(auth(owner, true), collection, event("first-preview"));
     var second = portability.preview(auth(owner, true), collection, event("second-preview"));
     var gone = get(browser, root + first.token());
-    assertThat(gone.statusCode()).isEqualTo(412);
+    assertThat(gone.statusCode()).isEqualTo(409);
     assertThat(gone.body())
         .contains(
             "Import report unavailable", "inspect the destination", "href=\"/team/portability\"");
@@ -915,7 +917,7 @@ class PortalManagementIT {
         .contains("draft-client", "Retained App", "http://127.0.0.1:23898/callback")
         .doesNotContain("private-unused-fixture");
     assertThat(oauthClients.list(auth(admin, true)))
-        .extracting(org.busystack.caldav.security.oauth.OAuthClientService.Client::id)
+        .extracting(org.busystack.dav.security.oauth.OAuthClientService.Client::id)
         .doesNotContain("draft-client");
     assertThat(
             post(
@@ -933,7 +935,7 @@ class PortalManagementIT {
                 .statusCode())
         .isEqualTo(302);
     assertThat(oauthClients.list(auth(admin, true)))
-        .extracting(org.busystack.caldav.security.oauth.OAuthClientService.Client::id)
+        .extracting(org.busystack.dav.security.oauth.OAuthClientService.Client::id)
         .contains("draft-client");
   }
 
@@ -1016,12 +1018,11 @@ class PortalManagementIT {
     String target = "/connections?client=thunderbird&resource=" + collection;
     var page = get(browser, target);
     String sessionId = sessionId(browser);
-    String proofKey =
-        org.busystack.caldav.security.session.BrowserSession.class.getName() + ".proof";
+    String proofKey = "org.busystack.caldav.security.session.BrowserSession.proof";
     var proof =
         sessions
             .findById(sessionId)
-            .<org.busystack.caldav.security.session.BrowserSession.Proof>getAttribute(proofKey);
+            .<org.busystack.dav.security.session.BrowserSession.Proof>getAttribute(proofKey);
     long clock = System.currentTimeMillis();
     jdbc.update(
         "UPDATE spring_session SET last_access_time=?, expiry_time=? WHERE session_id=?",
@@ -1082,7 +1083,14 @@ class PortalManagementIT {
     assertThat(changed.administrator()).isFalse();
     assertThat(changed.passwordHash()).isEqualTo(original.passwordHash());
     denied(() -> administration.edit(auth(owner, true), other, "Unrelated", "Denied"));
-    denied(() -> administration.edit(auth(admin, true), owner, original.displayName(), "Stale"));
+    assertThatThrownBy(
+            () -> administration.edit(auth(admin, true), owner, original.displayName(), "Stale"))
+        .isInstanceOfSatisfying(
+            org.busystack.dav.identity.IdentityFailure.class,
+            failure ->
+                assertThat(failure.kind())
+                    .isEqualTo(org.busystack.dav.identity.IdentityFailure.Kind.PRECONDITION));
+    assertThat(accounts.find(owner).displayName()).isEqualTo("Updated owner");
     denied(() -> administration.disable(auth(admin, true), owner, false));
     administration.disable(auth(admin, true), owner, true);
     assertThat(accounts.find(owner).enabled()).isFalse();
@@ -1590,7 +1598,7 @@ class PortalManagementIT {
                       "/portability/import/" + token,
                       Map.of("_csrf", replayCsrf, "confirmed", "true"))
                   .statusCode())
-          .isEqualTo(412);
+          .isEqualTo(409);
     } finally {
       sampler.shutdownNow();
       sampler.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -1645,9 +1653,130 @@ class PortalManagementIT {
       var one = executor.submit(operation);
       var two = executor.submit(operation);
       start.countDown();
-      assertThat(List.of(one.get(), two.get())).containsExactlyInAnyOrder(200, 412);
+      assertThat(List.of(one.get(), two.get())).containsExactlyInAnyOrder(200, 409);
     }
     assertThat(calendars.metadataBatch(owner, collection, "", 10)).hasSize(1);
+  }
+
+  @Test
+  void changedImportFileCannotPublishEvenIfItStillContainsValidCalendars() throws Exception {
+    var browser = browser(owner, true);
+    var authentication = auth(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    var before = calendars.collection(owner, collection);
+    byte[] reviewed =
+        (calendarBody("first") + calendarBody("second")).getBytes(StandardCharsets.UTF_8);
+    var preview = portability.preview(authentication, collection, reviewed);
+    assertThat(preview.ready()).isEqualTo(2);
+    var staged = importStaging.owned(preview.token(), owner, accounts.find(owner).securityEpoch());
+    String path = "/portability/import/" + preview.token();
+    for (byte[] changed :
+        List.of(
+            event("first"),
+            (calendarBody("first") + calendarBody("forged")).getBytes(StandardCharsets.UTF_8))) {
+      Files.write(staged.path(), changed);
+      var failure = post(browser, path, Map.of("_csrf", csrf, "confirmed", "true"));
+      assertThat(failure.statusCode()).isEqualTo(503);
+      assertThat(failure.body())
+          .contains("Temporary calendar storage")
+          .doesNotContain("DTSTART", "forged");
+      assertThat(calendars.collection(owner, collection)).isEqualTo(before);
+      assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+      assertThat(staged.state()).isEqualTo(ImportStaging.State.AVAILABLE);
+    }
+    Files.write(staged.path(), reviewed);
+    assertThat(post(browser, path, Map.of("_csrf", csrf, "confirmed", "true")).statusCode())
+        .isEqualTo(200);
+    assertThat(calendars.metadataBatch(owner, collection, "", 10))
+        .extracting(CalendarStore.Metadata::uid)
+        .containsExactlyInAnyOrder("first", "second");
+    assertThat(staged.state()).isEqualTo(ImportStaging.State.CONSUMED);
+    assertThat(Files.exists(staged.path())).isFalse();
+  }
+
+  @Test
+  void incompleteMultipartInputCannotReplaceTheReviewedImport() throws Exception {
+    var authentication = auth(owner, true);
+    byte[] first = event("first");
+    var valid = portability.preview(authentication, collection, first);
+    long reserved = portabilityStorage.reservedBytes();
+    for (int length : List.of(first.length - 1, first.length + event("second").length)) {
+      assertThatThrownBy(
+              () ->
+                  portability.preview(
+                      authentication, collection, new java.io.ByteArrayInputStream(first), length))
+          .isInstanceOf(java.io.IOException.class);
+      assertThat(portability.currentToken(authentication)).isEqualTo(valid.token());
+      assertThat(portabilityStorage.reservedBytes()).isEqualTo(reserved);
+      assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+    }
+    portability.cancel(authentication, valid.token());
+  }
+
+  @Test
+  void storedEofAndInPlaceChangeAfterIndexingRollbackTheWholeImport() throws Exception {
+    var browser = browser(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    var authentication = auth(owner, true);
+    byte[] original =
+        (calendarBody("first") + calendarBody("second")).getBytes(StandardCharsets.UTF_8);
+    var before = calendars.collection(owner, collection);
+    var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
+    jdbc.execute(
+        "CREATE FUNCTION pause_import() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.uid='first' THEN PERFORM pg_advisory_xact_lock(75322041); END IF; RETURN NEW; END $$");
+    jdbc.execute(
+        "CREATE TRIGGER pause_import AFTER INSERT ON calendar_resources FOR EACH ROW EXECUTE FUNCTION pause_import()");
+    try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      for (byte[] changed :
+          List.of(
+              event("first"),
+              (calendarBody("first") + calendarBody("forged")).getBytes(StandardCharsets.UTF_8))) {
+        var preview = portability.preview(authentication, collection, original);
+        var staged =
+            importStaging.owned(preview.token(), owner, accounts.find(owner).securityEpoch());
+        var pending =
+            transaction.execute(
+                status -> {
+                  jdbc.execute("SELECT pg_advisory_xact_lock(75322041)");
+                  int pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                  var request =
+                      workers.submit(
+                          () ->
+                              post(
+                                  browser,
+                                  "/portability/import/" + preview.token(),
+                                  Map.of("_csrf", csrf, "confirmed", "true")));
+                  // The request has verified the upload and inserted its first resource. Its second
+                  // indexed read must either return the reviewed bytes or abort the transaction.
+                  org.awaitility.Awaitility.await()
+                      .atMost(Duration.ofSeconds(30))
+                      .until(
+                          () ->
+                              jdbc.queryForObject(
+                                  "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE ?=ANY(pg_blocking_pids(pid)))",
+                                  Boolean.class,
+                                  pid));
+                  try {
+                    Files.write(staged.path(), changed);
+                  } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                  }
+                  return request;
+                });
+        var response = pending.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+        assertThat(response.body())
+            .contains("Temporary calendar storage")
+            .doesNotContain("DTSTART", "forged");
+        assertThat(calendars.collection(owner, collection)).isEqualTo(before);
+        assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+        assertThat(staged.state()).isEqualTo(ImportStaging.State.AVAILABLE);
+        portability.cancel(authentication, preview.token());
+      }
+    } finally {
+      jdbc.execute("DROP TRIGGER pause_import ON calendar_resources");
+      jdbc.execute("DROP FUNCTION pause_import()");
+    }
   }
 
   @Test
@@ -2172,6 +2301,44 @@ class PortalManagementIT {
   }
 
   @Test
+  void multipartCalendarMetadataIsCheckedBeforePreviewPublication() throws Exception {
+    var browser = browser(owner, true);
+    String csrf = csrf(get(browser, "/portability").body());
+    for (String parameter :
+        java.util.List.of(
+            "method=REQUEST",
+            "component=VTODO",
+            "charset=US-ASCII",
+            "version=1.0",
+            "optinfo=\"invalid value\"")) {
+      var failed =
+          upload(
+              browser,
+              csrf,
+              collection,
+              "import.ics",
+              event("café-private"),
+              true,
+              "text/calendar;" + parameter);
+      assertThat(failed.statusCode()).as(parameter).isEqualTo(400);
+      assertThat(failed.body()).doesNotContain("café-private");
+      assertThat(portability.currentToken(auth(owner, true))).isNull();
+    }
+    assertThat(
+            upload(
+                    browser,
+                    csrf,
+                    collection,
+                    "import.ics",
+                    event("café-private"),
+                    true,
+                    "text/calendar;component=VEVENT;charset=UTF-8")
+                .statusCode())
+        .isEqualTo(200);
+    assertThat(calendars.metadataBatch(owner, collection, "", 10)).isEmpty();
+  }
+
+  @Test
   void multipartAdmissionChecksRealBytesSizeAndDestinationWithoutLeakingContent() throws Exception {
     var browser = browser(owner, true);
     String csrf = csrf(get(browser, "/portability").body());
@@ -2186,6 +2353,11 @@ class PortalManagementIT {
     assertThat(invalid.body())
         .contains("/team/assets/account.css")
         .doesNotContain("<script>not a calendar</script>", "../../unsafe.ics");
+    for (String invalidName : java.util.List.of("data.txt", "event.ics.html", "unnamed")) {
+      var mismatch = upload(browser, csrf, collection, invalidName, event("wrong-file-type"));
+      assertThat(mismatch.statusCode()).as(invalidName).isEqualTo(400);
+      assertThat(mismatch.body()).doesNotContain("wrong-file-type", invalidName);
+    }
     var oversized = upload(browser, csrf, collection, "large.ics", new byte[64 * 1024 * 1024 + 1]);
     assertThat(oversized.statusCode()).isEqualTo(413);
     assertThat(oversized.body()).contains("/team/assets/account.css", "Upload too large");
@@ -2445,7 +2617,7 @@ class PortalManagementIT {
   private static String sessionId(HttpClient browser) {
     var cookies = (java.net.CookieManager) browser.cookieHandler().orElseThrow();
     return cookies.getCookieStore().getCookies().stream()
-        .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+        .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
         .map(
             cookie ->
                 new String(Base64.getDecoder().decode(cookie.getValue()), StandardCharsets.UTF_8))
@@ -2457,11 +2629,11 @@ class PortalManagementIT {
       org.springframework.session.SessionRepository<S> repository,
       String id,
       String key,
-      org.busystack.caldav.security.session.BrowserSession.Proof proof) {
+      org.busystack.dav.security.session.BrowserSession.Proof proof) {
     S session = repository.findById(id);
     session.setAttribute(
         key,
-        new org.busystack.caldav.security.session.BrowserSession.Proof(
+        new org.busystack.dav.security.session.BrowserSession.Proof(
             proof.account(),
             proof.epoch(),
             proof.key(),
@@ -2504,13 +2676,12 @@ class PortalManagementIT {
         UsernamePasswordAuthenticationToken.authenticated(auth.getName(), null, authorities));
     session.setAttribute(contextKey, context);
     if (passkeyAge != null) {
-      String storageKey =
-          org.busystack.caldav.security.session.BrowserSession.class.getName() + ".proof";
-      org.busystack.caldav.security.session.BrowserSession.Proof proof =
+      String storageKey = "org.busystack.caldav.security.session.BrowserSession.proof";
+      org.busystack.dav.security.session.BrowserSession.Proof proof =
           session.getAttribute(storageKey);
       session.setAttribute(
           storageKey,
-          new org.busystack.caldav.security.session.BrowserSession.Proof(
+          new org.busystack.dav.security.session.BrowserSession.Proof(
               proof.account(),
               proof.epoch(),
               proof.key(),
@@ -2557,6 +2728,18 @@ class PortalManagementIT {
       byte[] content,
       boolean header)
       throws Exception {
+    return upload(browser, csrf, destination, filename, content, header, "text/calendar");
+  }
+
+  private HttpResponse<String> upload(
+      HttpClient browser,
+      String csrf,
+      UUID destination,
+      String filename,
+      byte[] content,
+      boolean header,
+      String contentType)
+      throws Exception {
     String boundary = "BusyStack" + UUID.randomUUID().toString().replace("-", "");
     var body = new java.io.ByteArrayOutputStream();
     body.write(
@@ -2572,7 +2755,9 @@ class PortalManagementIT {
                 + boundary
                 + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
                 + filename
-                + "\"\r\nContent-Type: text/calendar\r\n\r\n")
+                + "\"\r\nContent-Type: "
+                + contentType
+                + "\r\n\r\n")
             .getBytes(StandardCharsets.UTF_8));
     var request =
         HttpRequest.newBuilder(URI.create(base() + "/portability/preview"))

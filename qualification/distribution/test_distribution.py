@@ -18,10 +18,12 @@ class DistributionMetadataTest(unittest.TestCase):
         self.assertEqual(license.find('m:name',ns).text,'Apache License, Version 2.0')
         self.assertEqual(license.find('m:url',ns).text,'https://www.apache.org/licenses/LICENSE-2.0')
 
-    def test_compose_and_executable_default_match_without_hidden_fixture_override(self):
-        self.assertIn('${BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE:-true}',(ROOT/'compose.yaml').read_text())
-        self.assertIn('allow-sync-depth-one: true',(ROOT/'src/main/resources/application.yaml').read_text())
-        self.assertNotIn('allow-sync-depth-one=true',(ROOT/'src/test/java/org/busystack/caldav/protocol/IndependentClientIT.java').read_text())
+    def test_compose_and_executable_default_to_strict_with_explicit_client_profile(self):
+        for setting in ('allow-sync-depth-one', 'repair-local-observance-until'):
+            variable = 'BUSYSTACK_DAV_' + setting.upper().replace('-', '_')
+            self.assertIn('${' + variable + ':-false}', (ROOT/'compose.yaml').read_text())
+            self.assertIn(setting + ': false', (ROOT/'src/main/resources/application.yaml').read_text())
+        self.assertIn('allow-sync-depth-one=true',(ROOT/'src/test/java/org/busystack/caldav/protocol/IndependentClientIT.java').read_text())
         self.assertNotIn('"allowSyncDepthOne": True',(ROOT/'qualification/clients/python_caldav.py').read_text())
 
 if __name__ == '__main__':

@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToLongFunction;
 import javax.xml.namespace.QName;
+import org.busystack.caldav.calendar.CalendarMedia;
 import org.busystack.caldav.xml.XmlCharacters;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -111,7 +112,7 @@ public class CalendarStore {
   public List<Collection> collections(UUID actor) {
     requireEnabled(actor);
     return jdbc.query(
-        "SELECT c.* FROM collections c WHERE c.owner_id=? OR EXISTS (SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=?) ORDER BY c.id",
+        "SELECT c.* FROM collections c WHERE c.owner_id=? OR EXISTS (SELECT 1 FROM collection_effective_members m WHERE m.collection_id=c.id AND m.account_id=? AND m.permission<>'FREE_BUSY') ORDER BY c.id",
         CalendarStore::collection,
         actor,
         actor);
@@ -152,8 +153,14 @@ public class CalendarStore {
 
   public Collection collection(UUID actor, UUID id) {
     Collection c = find(id);
-    authorize(actor, c, false);
+    authorize(actor, c, StoreException.RequiredAccess.READ);
     return c;
+  }
+
+  Collection freeBusyCollection(UUID actor, UUID collectionId) {
+    Collection collection = find(collectionId);
+    authorize(actor, collection, StoreException.RequiredAccess.FREE_BUSY);
+    return collection;
   }
 
   public Resource get(UUID actor, UUID collectionId, String name) {
@@ -178,6 +185,10 @@ public class CalendarStore {
   public List<Metadata> metadataBatch(UUID actor, UUID collectionId, String after, int limit) {
     if (limit < 1 || limit > 10001) throw new IllegalArgumentException("Invalid metadata batch");
     collection(actor, collectionId);
+    return metadataBatchAuthorized(collectionId, after, limit);
+  }
+
+  private List<Metadata> metadataBatchAuthorized(UUID collectionId, String after, int limit) {
     return jdbc.query(
         "SELECT name,uid,etag,revision,updated_at,octet_length(content) AS content_length FROM calendar_resources WHERE collection_id=? AND name COLLATE \"C\">? COLLATE \"C\" ORDER BY name COLLATE \"C\" LIMIT ?",
         CalendarStore::readMetadata,
@@ -199,7 +210,18 @@ public class CalendarStore {
 
   /** Fetch a bounded query batch after one authorization check, without per-object lookups. */
   public List<Resource> resourceBatch(UUID actor, UUID collectionId, String after) {
-    var metadata = metadataBatch(actor, collectionId, after, 16);
+    collection(actor, collectionId);
+    return resourceBatchAuthorized(collectionId, after);
+  }
+
+  /** This body batch is internal to the free/busy query, which emits intervals only. */
+  public List<Resource> freeBusyBatch(UUID actor, UUID collectionId, String after) {
+    freeBusyCollection(actor, collectionId);
+    return resourceBatchAuthorized(collectionId, after);
+  }
+
+  private List<Resource> resourceBatchAuthorized(UUID collectionId, String after) {
+    var metadata = metadataBatchAuthorized(collectionId, after, 16);
     List<String> names = new ArrayList<>();
     long selectedBytes = 0;
     for (var item : metadata) {
@@ -244,6 +266,19 @@ public class CalendarStore {
       String uid,
       byte[] content,
       WriteCondition condition) {
+    return putAdmitted(
+        actor, collectionId, name, uid, content, condition, CalendarMedia.UNDECLARED);
+  }
+
+  @Transactional
+  public WriteResult putAdmitted(
+      UUID actor,
+      UUID collectionId,
+      String name,
+      String uid,
+      byte[] content,
+      WriteCondition condition,
+      CalendarMedia media) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     checkName(name);
     if (content == null || content.length == 0)
@@ -251,10 +286,11 @@ public class CalendarStore {
           org.busystack.caldav.calendar.CalendarValidationException.Reason.INVALID_DATA);
     if (content.length > 1048576) throw new StoreException(StoreException.Kind.LIMIT);
     Collection c = lock(collectionId);
-    authorize(actor, c, true);
+    authorize(actor, c, StoreException.RequiredAccess.WRITE);
     DavNamespace.resourceBindings(jdbc, collectionId, name);
     var accepted = admission.admit(content, c.component());
     var parsed = accepted.parsed();
+    media.check(parsed);
     if (uid != null && !parsed.uid().equals(uid))
       throw new IllegalArgumentException("UID index does not match the resource");
     uid = parsed.uid();
@@ -262,8 +298,15 @@ public class CalendarStore {
     Resource old = resource(collectionId, name);
     condition.check(
         old == null ? null : old.etag(), old != null, old == null ? null : old.modifiedAt());
-    if (old != null && !old.uid().equals(uid))
-      throw new StoreException(StoreException.Kind.UID_CONFLICT);
+    if (old != null && !old.uid().equals(uid)) throw StoreException.uidConflict(name);
+    var duplicate =
+        jdbc.queryForList(
+            "SELECT name FROM public.calendar_resources WHERE collection_id=? AND uid=? AND name<>?",
+            String.class,
+            collectionId,
+            uid,
+            name);
+    if (!duplicate.isEmpty()) throw StoreException.uidConflict(duplicate.getFirst());
     long next = c.revision() + 1;
     String etag = etag(content);
     Instant modifiedAt;
@@ -295,7 +338,7 @@ public class CalendarStore {
   public void delete(UUID actor, UUID collectionId, String name, WriteCondition condition) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     Collection c = lock(collectionId);
-    authorize(actor, c, true);
+    authorize(actor, c, StoreException.RequiredAccess.WRITE);
     Resource old = resource(collectionId, name);
     condition.check(
         old == null ? null : old.etag(), old != null, old == null ? null : old.modifiedAt());
@@ -466,6 +509,7 @@ public class CalendarStore {
       UUID id;
       try {
         id = UUID.fromString(suffix.substring(5));
+        if (!suffix.equals("page:" + id)) invalidToken();
       } catch (IllegalArgumentException ex) {
         throw new StoreException(StoreException.Kind.INVALID_TOKEN);
       }
@@ -494,6 +538,7 @@ public class CalendarStore {
       if (suffix.isEmpty() || !suffix.chars().allMatch(ch -> ch >= '0' && ch <= '9'))
         invalidToken();
       after = Long.parseLong(suffix);
+      if (!Long.toString(after).equals(suffix)) invalidToken();
     } catch (NumberFormatException ex) {
       throw new StoreException(StoreException.Kind.INVALID_TOKEN);
     }
@@ -628,7 +673,7 @@ public class CalendarStore {
       throw new StoreException(StoreException.Kind.FORBIDDEN);
   }
 
-  private void authorize(UUID actor, Collection c, boolean write) {
+  private void authorize(UUID actor, Collection c, StoreException.RequiredAccess access) {
     requireEnabled(actor);
     if (c.owner().equals(actor)) return;
     List<String> permissions =
@@ -637,12 +682,11 @@ public class CalendarStore {
             String.class,
             c.id(),
             actor);
-    if (permissions.isEmpty())
-      throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, c.id());
-    if (write && !"WRITE".equals(permissions.getFirst()))
-      throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.WRITE, c.id());
+    if (permissions.isEmpty()
+        || access == StoreException.RequiredAccess.READ
+            && permissions.getFirst().equals("FREE_BUSY")
+        || access == StoreException.RequiredAccess.WRITE && !permissions.getFirst().equals("WRITE"))
+      throw new StoreException(StoreException.Kind.FORBIDDEN, access, c.id());
   }
 
   private Resource resource(UUID collectionId, String name) {

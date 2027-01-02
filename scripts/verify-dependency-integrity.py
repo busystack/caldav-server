@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check every packaged runtime JAR against independently retrieved Maven Central bytes."""
+"""Check every packaged runtime JAR against locked Maven Central and staged BusyStack bytes."""
 import argparse
 import hashlib
 import io
@@ -28,7 +28,9 @@ def inspect(path, lock=LOCK):
         assert loader == record.get('executableLoader', {}).get('classes', {}), 'Executable loader differs from official artifact'
         actual = {entry.removeprefix('BOOT-INF/lib/'): hashlib.sha256(jar.read(entry)).hexdigest()
                   for entry in names if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar')}
-        assert actual == {name: item['sha256'] for name, item in expected.items()}, 'Packaged dependency differs from official artifact lock'
+        differences = sorted(name for name in actual.keys() | expected.keys()
+                             if actual.get(name) != expected.get(name, {}).get('sha256'))
+        assert not differences, 'Packaged dependency differs from official artifact lock: ' + ', '.join(differences)
         for entry in names:
             if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar'):
                 with zipfile.ZipFile(io.BytesIO(jar.read(entry))) as dependency:

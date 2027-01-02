@@ -14,10 +14,12 @@ contains an Apache-2.0 license; the maintainer resolved the published POM mismat
 [JDBC customization interface](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 for concurrent attribute creation.
 
-The `JSESSIONID` cookie is Secure and HttpOnly, with SameSite=Lax. Lax permits the
+The `__Host-CalDAV` cookie uses path `/` on a dedicated host and is Secure and HttpOnly, with SameSite=Lax. Lax permits the
 safe top-level redirect back from an upstream OIDC provider. Cookie-authenticated
 mutations still require CSRF tokens; relaxing SameSite does not remove that
 protection. Sessions expire after thirty minutes of inactivity or eight hours since completed sign-in. The Stay signed in action extends idle time only. Recent primary and passkey factors expire for sensitive actions after ten minutes. A completed session refers to the verified active key and captured account epoch.
+
+Accounts allow any number of independent concurrent browser sessions. A new session does not evict an existing one. Review and end unused sessions. The application rotates an authenticated historical CalDAV session on its first use, preserving its existing epoch and deadlines. The replacement identifier uses 26 independently generated random bytes. After offline page clearing, reconnect and verify sign-out.
 
 `/security/sessions` lists creation, last-access and expiration times, and marks
 the current browser. It does not reveal session bearer values. Ending a session
@@ -63,13 +65,16 @@ operation documented in [operations](operations.md); the public server offers on
 ## Password changes and upgrades
 
 Local users change their password at `/security/password` after recent MFA.
-Passwords need at least fourteen characters and at most seventy-two UTF-8 bytes.
-The configured verifier is BCrypt with cost 12. Password changes atomically rotate
+Supply the current password, then enter and confirm 14 to 256 Unicode characters.
+The offline check rejects common breached values and obvious variants of BusyStack,
+CalDAV, CardDAV, WebDAV, admin, administrator and Keycloak. Only screening folds
+case and punctuation. The verifier uses the original value with PBKDF2-HMAC-SHA256,
+600,000 iterations and a fresh 16-byte salt. Password changes atomically rotate
 the account security generation, invalidate sessions, revoke DAV/OAuth access and
 recovery codes, and retain registered passkeys. An externally managed account's
 password must be changed at its identity provider.
 
-Spring's `UserDetailsPasswordService` hook upgrades weaker BCrypt work factors
+Spring's `UserDetailsPasswordService` hook upgrades legacy BCrypt verifiers
 after successful verification. An upgrade of the same password keeps the account
 generation. The update compares the loaded hash and captured generation against
 current database state, so a delayed upgrade cannot overwrite a concurrent
@@ -158,3 +163,23 @@ certification.
 Each issued DAV credential contains a cryptographically random 256-bit secret and its credential UUID. The current verifier is versioned as `{dav-sha256-v1}` and hashes a fixed purpose label, UUID and secret using SHA-256. Verification uses a constant-time comparison. A fast verifier is appropriate for this generated entropy; human passwords retain BCrypt cost12. Plaintext secrets are displayed only at issuance and are absent from the database.
 
 Existing BCrypt DAV verifiers are verified with the established encoder and upgraded by a conditional database update. A concurrent revocation or replacement prevents that upgrade from restoring access. The focused PostgreSQL credential suite covers generated-secret verification, legacy upgrades and the revocation race. No process-local credential cache delays disabling or revocation; already authorized in-flight work follows the documented transaction boundary.
+
+## Optional DAV Digest profile
+
+Use one HTTPS Tomcat instance. Set SERVER_SSL_ENABLED=true and configure its
+operator-managed key store, then set BUSYSTACK_DAV_DIGEST_ENABLED=true.
+A proxy must use HTTPS to the application, preserve the complete encoded
+request path and query, and retain the configured context prefix. The
+default HTTP loopback Compose listener requires TLS configuration before
+enabling this option. The application rejects Digest startup without TLS.
+
+After recent local MFA, open Security, choose a new application password and
+select SHA-256 Digest. Copy both the per-device login name and the one-time
+secret. Existing Basic verifiers cannot be converted. Protect database access
+and backup files as credentials. Revoke individual entries in the same
+application password list. Changing the realm requires reissuance.
+
+Tomcat supplies challenges and verifies the request URI. Its nonce tracker
+is process-local. Clients must accept a new challenge on restart. Legacy MD5
+clients are unsupported. Browser login, Basic application credentials and
+locally issued OAuth tokens remain separate.

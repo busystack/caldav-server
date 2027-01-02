@@ -25,6 +25,7 @@ class ImportStagingTest {
         epoch,
         destination,
         file,
+        new ImportStaging.Integrity("source", "resources"),
         bytes,
         stage ->
             new PortabilityService.Report(
@@ -55,6 +56,7 @@ class ImportStagingTest {
                         epoch,
                         destination,
                         replacement,
+                        new ImportStaging.Integrity("source", "resources"),
                         1024,
                         stage -> {
                           throw new OutOfMemoryError("injected report preparation failure");

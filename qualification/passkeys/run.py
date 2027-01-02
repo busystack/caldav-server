@@ -2,6 +2,7 @@
 """Qualify actual browser WebAuthn/MFA over disposable localhost TLS on Linux."""
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -64,9 +65,56 @@ def certificates(directory, environment):
     (directory / "server.p12").chmod(0o444)
 
 
+APPLICATION = "/opt/busystack/application.jar"
+PUBLISHED = {
+    "0.1.0": "bff028ac0072134458710e22e63ce433f96d4fd2619b217049d619c998151792",
+    "0.2.0": "3f06168b844ea13f2de1a1614f673051c23fbfd991e5f57744105b7f1bc434a5",
+}
+
+
+def check_running_jar(environment, expected):
+    actual = operations.compose(environment, "exec", "-T", "application", "sha256sum", APPLICATION)
+    if actual.split()[0] != expected:
+        raise RuntimeError("Unexpected executable in running application")
+    print("RUNNING_APPLICATION_SHA256=" + expected, flush=True)
+
+
+def upgrade_accounts(environment, federated, migrated):
+    """Bind each fixture account, epoch, registration, original public key and provider link."""
+    local_format = "{pbkdf2-sha256-600k}%" if migrated else "$2%"
+    identities = {}
+    predicates = {
+        "local": "a.username='browseradmin' AND a.administrator AND e.account_id IS NULL "
+                 f"AND a.password_hash LIKE '{local_format}'"
+    }
+    if federated:
+        predicates["federated"] = (
+            f"a.username='{oidc.INTERNAL_USERNAME}' AND NOT a.administrator AND a.password_hash IS NULL "
+            f"AND e.subject='{oidc.SUBJECT}' AND e.source='ALLOWLIST'"
+        )
+    for role, condition in predicates.items():
+        # Do not read passwords, credential bytes or any identifiers into the transcript.
+        value = operations.sql(environment, f"""
+            SELECT encode(sha256(convert_to(jsonb_build_array(
+                a.id, a.security_epoch, u.id, c.credential_id, encode(c.public_key,'hex'),
+                e.issuer, e.subject, e.source)::text, 'UTF8')), 'hex')
+            FROM accounts a JOIN user_entities u ON u.account_id=a.id
+            JOIN user_credentials c ON c.user_entity_user_id=u.id
+            LEFT JOIN external_identities e ON e.account_id=a.id
+            WHERE a.enabled AND {condition};
+        """)
+        if not re.fullmatch("[0-9a-f]{64}", value):
+            raise RuntimeError(f"Expected one {role} account and key with the required verifier and role")
+        identities[role] = value
+    return identities
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--application-image", required=True)
+    parser.add_argument("--upgrade-from", choices=[*PUBLISHED, "pre-extraction"])
+    parser.add_argument("--old-jar", type=Path, help="Historical executable mounted only for the first application")
+
     parser.add_argument("--browser-image", default="busystack-passkey-browser:qualification")
     parser.add_argument("--context-path", choices=("", "/team"), default="")
     parser.add_argument("--proxy", action="store_true", help="Use pinned Nginx HTTPS termination and the /team prefix")
@@ -82,9 +130,13 @@ def main():
     parser.add_argument("--evidence-directory", type=Path, default=ROOT / "target/qualification/portal-browser",
                         help="Parent directory for local browser qualification evidence")
     parser.add_argument("--workload-output", default=str(ROOT / "target/qualification/workload.json"))
-    parser.add_argument("--strict-sync-depth", action="store_true", help="Explicit false override; default qualification leaves the setting absent")
+    parser.add_argument("--strict-sync-depth", action="store_true", help="Use strict installation defaults instead of client compatibility")
     parser.add_argument("--thunderbird-binary", default=os.environ.get("BUSYSTACK_THUNDERBIRD_BINARY", str(ROOT / ".client-tools/thunderbird/thunderbird")))
     args = parser.parse_args()
+    if bool(args.upgrade_from) != bool(args.old_jar):
+        parser.error("--upgrade-from and --old-jar must be supplied together")
+    if args.upgrade_from and (args.restore or args.gnome or args.gnome_only or args.portability_crash):
+        parser.error("Run the ordinary upgrade independently of restore, GNOME and crash profiles")
     if args.gnome_only:
         if args.groups or args.oidc or args.restore or args.workload or args.clients or args.strict_sync_depth or args.portability_crash:
             parser.error("--gnome-only is a separate targeted setup profile; run full browser/security profiles independently")
@@ -92,11 +144,11 @@ def main():
     if args.gnome and args.oidc:
         parser.error("The installed GNOME fixture uses localhost TLS, not the browser container's reserved OIDC hostnames")
     if args.clients and (not args.restore or args.oidc or args.strict_sync_depth):
-        parser.error("--clients requires local --restore and the default synchronization compatibility profile")
+        parser.error("--clients requires local --restore and the explicit client synchronization compatibility profile")
     if args.clients and (not Path(args.client_python).is_file() or not os.access(args.thunderbird_binary, os.X_OK)):
         parser.error("--clients requires the pinned Python environment and native Thunderbird binary")
     if args.workload and args.strict_sync_depth:
-        parser.error("Independent client workload requires the default sync accommodation; strict override has its own protocol checks")
+        parser.error("Independent client workload requires the explicit client sync accommodation; strict override has its own protocol checks")
     if args.workload and (not args.restore or args.oidc):
         parser.error("--workload requires the local --restore profile")
     if args.workload and not Path(args.client_python).is_file():
@@ -124,7 +176,7 @@ def main():
     print("BROWSER_PROFILE=" + ("proxy-cross-site-oidc" if args.oidc else "proxy-team" if args.proxy else "embedded-tls" + args.context_path), flush=True)
     print("BROWSER_GROUP_WORKFLOW=" + ("required" if args.groups else "unexecuted"), flush=True)
     print("HTTPS_RESTORE_WORKFLOW=" + ("required" if args.restore else "unexecuted"), flush=True)
-    print("DAV_SYNC_DEPTH_INPUT=" + ("explicit false strict override" if args.strict_sync_depth else "setting absent; Compose/application default"), flush=True)
+    print("DAV_SYNC_DEPTH_INPUT=" + ("strict installation defaults" if args.strict_sync_depth else "explicit true client compatibility"), flush=True)
     with tempfile.TemporaryDirectory(prefix="busystack-browser-") as temporary:
         directory = Path(temporary)
         directory.chmod(0o700)
@@ -166,14 +218,33 @@ def main():
             BUSYSTACK_ALLOW_INSECURE_LOCAL="false",
         )
         environment.pop("BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE", None)
-        if args.strict_sync_depth:
-            environment["BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"] = "false"
+        environment.pop("BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL", None)
+        if not args.strict_sync_depth:
+            environment["BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"] = "true"
+            environment["BUSYSTACK_DAV_REPAIR_LOCAL_OBSERVANCE_UNTIL"] = "true"
         issuer = None
         if args.oidc:
             operations.execute(["docker", "image", "inspect", oidc.IMAGE], environment)
             upstream_override, issuer = oidc.configure(
                 ROOT, directory, base, operations.execute, environment)
             environment["COMPOSE_FILE"] += ":" + str(upstream_override)
+        candidate_compose = environment["COMPOSE_FILE"]
+        if args.upgrade_from:
+            old = directory / "old.jar"
+            old.write_bytes(args.old_jar.read_bytes())
+            old.chmod(0o444)
+            original = hashlib.sha256(old.read_bytes()).hexdigest()
+            if args.upgrade_from in PUBLISHED and original != PUBLISHED[args.upgrade_from]:
+                raise RuntimeError("Historical release checksum mismatch")
+            candidate = operations.execute(["docker", "run", "--rm", "--entrypoint", "sha256sum",
+                args.application_image, APPLICATION], environment).split()[0]
+            if original == candidate:
+                raise RuntimeError("Upgrade requires two different executables")
+            print("UPGRADE_FROM=" + args.upgrade_from, flush=True)
+            overlay = directory / "legacy.yaml"
+            overlay.write_text("services:\n  application:\n    volumes:\n      - "
+                + json.dumps(str(old) + ":" + APPLICATION + ":ro") + "\n")
+            environment["COMPOSE_FILE"] += ":" + str(overlay)
         environments = [environment.copy()]
         checkpoint = recovery.Checkpoint(ROOT, directory, operations, base, oidc if args.oidc else None, issuer, environments) if args.restore else None
         if checkpoint is not None:
@@ -202,6 +273,8 @@ def main():
             if args.proxy:
                 operations.compose(environment, "up", "-d", "--no-build", "--wait", "--wait-timeout", "240", "reverse-proxy")
             ready(base, directory / "ca.pem", args.proxy)
+            if args.upgrade_from:
+                check_running_jar(environment, original)
             tls.verify_profile(base, directory / "ca.pem")
             if args.proxy:
                 proxy.verify(base, directory / "ca.pem")
@@ -212,12 +285,16 @@ def main():
             else:
                 raise AssertionError("Disposable CA was unexpectedly trusted without isolated configuration")
             browser_command = ["docker", "run", "--rm", "--name", browser_name, "--network", "host", "--interactive", "--volume", f"{directory / 'ca.pem'}:/fixture/ca.pem:ro", "--volume", f"{directory / 'bootstrap-password'}:/fixture/password:ro", "--env", "BUSYSTACK_BROWSER_CA_FILE=/fixture/ca.pem", "--env", "BUSYSTACK_BROWSER_PASSWORD_FILE=/fixture/password", "--env", "BUSYSTACK_BROWSER_USERNAME=browseradmin", "--env", "BUSYSTACK_BROWSER_URL=" + base]
+            if args.proxy:
+                browser_command += ["--env", "BUSYSTACK_BROWSER_PROXY=true"]
             if args.oidc:
                 browser_command += ["--add-host", "app.busystack.test:127.0.0.1", "--add-host", "idp.identity.test:127.0.0.1",
                     "--volume", f"{directory / 'upstream-password'}:/fixture/upstream-password:ro", "--env", "BUSYSTACK_BROWSER_OIDC=true",
                     "--env", "BUSYSTACK_UPSTREAM_USERNAME=" + oidc.USERNAME, "--env", "BUSYSTACK_FEDERATED_USERNAME=" + oidc.INTERNAL_USERNAME,
                     "--env", "BUSYSTACK_UPSTREAM_PASSWORD_FILE=/fixture/upstream-password"]
-            browser_command += ["--env", "BUSYSTACK_SYNC_DEPTH_INPUT=" + ("explicit false strict override" if args.strict_sync_depth else "setting absent; Compose/application default"), "--env", "BUSYSTACK_SYNC_DEPTH_EXPECTED=" + ("false" if args.strict_sync_depth else "true")]
+            browser_command += ["--env", "BUSYSTACK_SYNC_DEPTH_INPUT=" + ("strict installation defaults" if args.strict_sync_depth else "explicit true client compatibility"), "--env", "BUSYSTACK_SYNC_DEPTH_EXPECTED=" + ("false" if args.strict_sync_depth else "true")]
+            if args.upgrade_from:
+                browser_command += ["--env", "BUSYSTACK_UPGRADE_FROM=" + args.upgrade_from]
             if args.workload:
                 browser_command += ["--env", "BUSYSTACK_BROWSER_CAPACITY=true"]
             if args.groups:
@@ -250,6 +327,8 @@ def main():
             selector.register(browser.stdout, selectors.EVENT_READ)
             pending = b""
             signals = set()
+            retained_accounts = None
+            retain_provider = args.oidc and args.upgrade_from in ("0.2.0", "pre-extraction")
             deadline = time.monotonic() + (1200 if args.restore else 600) + (240 if args.gnome else 0)
             password = (directory / "bootstrap-password").read_text().strip()
             while time.monotonic() < deadline:
@@ -326,6 +405,28 @@ def main():
                         checkpoint.verify_revoked_reader()
                         browser.stdin.write(b"RESTORE_REVOKED_READER_VERIFIED\n")
                         browser.stdin.flush()
+                    elif line == "READY_UPGRADE" and args.upgrade_from:
+                        if retain_provider:
+                            assert "OLD_FEDERATED_BROWSER_AND_JOURNAL_CREATED" in signals
+                        retained_accounts = upgrade_accounts(environment, retain_provider, False)
+                        environment["COMPOSE_FILE"] = candidate_compose
+                        operations.compose(environment, "up", "-d", "--no-build", "--no-deps", "--force-recreate", "application")
+                        ready(base, directory / "ca.pem", args.proxy)
+                        check_running_jar(environment, candidate)
+                        if upgrade_accounts(environment, retain_provider, False) != retained_accounts:
+                            raise RuntimeError("Replacement changed an account, key, epoch or external identity")
+                        tls.verify_profile(base, directory / "ca.pem")
+                        browser.stdin.write(b"UPGRADED\n")
+                        browser.stdin.flush()
+                    elif line == "READY_UPGRADE_ACCOUNTS" and args.upgrade_from:
+                        if retain_provider:
+                            assert "LIVE_UPGRADED_ORGANIZATION_SESSION_OWNER_KEY_JOURNAL_AND_ROLE_PASSED" in signals
+                        assert "UPGRADED_LOCAL_PASSWORD_AND_ORIGINAL_PASSKEY_PASSED" in signals
+                        if upgrade_accounts(environment, retain_provider, True) != retained_accounts:
+                            raise RuntimeError("Reauthentication changed an account, key, epoch or external identity")
+                        print("LIVE_ACCOUNT_VERIFIER_MIGRATION_WITH_STABLE_EPOCH_AND_KEY_PASSED", flush=True)
+                        browser.stdin.write(b"UPGRADE_ACCOUNTS_VERIFIED\n")
+                        browser.stdin.flush()
                     elif line == "READY_RESTART":
                         assert int(operations.sql(environment, "SELECT count(*) FROM user_credentials;")) == (2 if args.restore else 2 if args.oidc else 1)
                         operations.compose(environment, "restart", "application")
@@ -335,6 +436,7 @@ def main():
                     elif line == "READY_DISABLE":
                         username = oidc.INTERNAL_USERNAME if args.oidc else "browseradmin"
                         operations.sql(environment, "UPDATE accounts SET enabled=false WHERE username='" + username + "';")
+                        assert operations.sql(environment, "SELECT count(*) FROM accounts WHERE NOT enabled AND username='" + username + "';") == "1"
                         browser.stdin.write(b"DISABLED\n")
                         browser.stdin.flush()
             selector.close()
@@ -343,6 +445,14 @@ def main():
             except subprocess.TimeoutExpired as error:
                 raise RuntimeError("Browser qualification exceeded its deadline") from error
             assert result == 0, "Browser qualification failed"
+            if args.upgrade_from:
+                assert "READY_UPGRADE" in signals
+                assert "READY_UPGRADE_ACCOUNTS" in signals
+                assert ("LEGACY_PRIMARY_RETAINED_PROOF_REQUIRED_AND_KEY_REUSED_PASSED" if args.upgrade_from == "0.1.0"
+                        else "EXISTING_PROOF_ACCEPTED_WITHOUT_REAUTHENTICATION_PASSED") in signals
+                assert "UPGRADED_GRANT_ROTATION_REVOCATION_AND_DEVICE_INDEPENDENCE_PASSED" in signals
+                assert "LIVE_UPGRADE_SESSION_PASSKEY_DEVICE_DATA_AND_VALIDATORS_PASSED" in signals
+                assert "PERSISTED_BROWSER_SESSION_AFTER_RESTART_PASSED" in signals
             if args.gnome_only:
                 assert "NATIVE_CONNECTION_SETUP_ONLY_PASSED" in signals
                 print("PASS: targeted real MFA, portal collection/credential setup and native GNOME connection wizard. Recovery, OAuth, groups, restore and restart are unexecuted in this targeted profile.")

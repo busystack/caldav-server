@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
-import org.busystack.caldav.account.AccountService;
+import org.busystack.dav.account.AccountService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -344,7 +344,8 @@ class DavPropertyBoundsIT {
                       .isEqualTo(org.busystack.caldav.storage.StoreException.Kind.LIMIT);
                   return false;
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     }
     assertThat(jobs.stream().filter(java.util.concurrent.CompletableFuture::join).count())
         .isEqualTo(2);
@@ -370,7 +371,8 @@ class DavPropertyBoundsIT {
                 } catch (Exception ex) {
                   throw new RuntimeException(ex);
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     assertThat(reads.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsOnly(207);
   }
@@ -432,7 +434,8 @@ class DavPropertyBoundsIT {
                 } catch (Exception ex) {
                   throw new RuntimeException(ex);
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     assertThat(reports.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsOnly(507);
     long peak =
@@ -470,6 +473,7 @@ class DavPropertyBoundsIT {
           java.util.Set.of());
     }
     var barrier = new java.util.concurrent.CyclicBarrier(2);
+    // Both snapshots must reach the barrier even on a single-worker common pool.
     var futures = new java.util.ArrayList<java.util.concurrent.CompletableFuture<String>>();
     for (int i = 0; i < 2; i++) {
       String prefix = "tx" + i;
@@ -505,7 +509,8 @@ class DavPropertyBoundsIT {
                         && "40001".equals(sql.getSQLState())) return "40001";
                   throw failure;
                 }
-              }));
+              },
+              Thread::startVirtualThread));
     }
     assertThat(futures.stream().map(java.util.concurrent.CompletableFuture::join).toList())
         .containsExactlyInAnyOrder("committed", "40001");

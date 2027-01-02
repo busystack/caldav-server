@@ -147,6 +147,17 @@ public final class CalendarInterchange {
       duplicatesResolved = true;
     }
 
+    /** A MIME component declaration describes the entire source, before splitting by UID. */
+    public void checkMedia(CalendarMedia media) {
+      var actual = new java.util.HashSet<String>();
+      if (!media.components().isEmpty())
+        for (var group : series) {
+          actual.add(group.type);
+          if (group.frame.zones.size != 0) actual.add("VTIMEZONE");
+        }
+      media.checkComponents(actual);
+    }
+
     public int size() {
       return series.size();
     }

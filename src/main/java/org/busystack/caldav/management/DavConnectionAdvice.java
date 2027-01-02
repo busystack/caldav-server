@@ -1,7 +1,7 @@
 package org.busystack.caldav.management;
 
 import org.busystack.caldav.config.DavCompatibilityProperties;
-import org.busystack.caldav.config.DeploymentProperties;
+import org.busystack.dav.config.DeploymentProperties;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -42,6 +42,11 @@ public final class DavConnectionAdvice {
     this.management = management;
     this.deployment = deployment;
     this.compatibility = compatibility;
+  }
+
+  @ModelAttribute("digestEnabled")
+  boolean digestEnabled() {
+    return management.digestEnabled();
   }
 
   @ModelAttribute("davConnection")

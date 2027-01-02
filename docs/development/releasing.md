@@ -153,3 +153,27 @@ bounded interval and fails if it never appears. Retain the operation journal and
 actual identities. A failed step is not a successful release. Existing published
 versions remain untouched unless their separately approved retirement conditions are met.
 For releases with discontinuous ancestry, compare explicit tag-to-tag source trees.
+
+## Prepublication builds for common 0.1.0
+
+Use a new checkout and an empty directory for Maven's local repository.
+Download the exact staged Maven ZIP identified in `scripts/stage-common.sh`.
+Verify the archive, source ID and inventory as the script does. Set
+`BUSYSTACK_DAV_STAGE` to the absolute extracted directory containing `org/`
+and run `./mvnw -Dmaven.repo.local=/absolute/new/cache clean verify`.
+CI uses the same profile on a clean runner. No sibling checkout is read.
+Keep the staging input fixed until qualification is complete. A staged build
+does not establish release availability. After approved publication, unset
+the stage variable and repeat with a new cache against the official registry.
+The published-common profile selects GitHub Packages for
+`org.busystack:dav-server-common:0.1.0`. Supply read credentials under
+`busystack-release` in private Maven settings. Release common first.
+Keep adoption tests in that candidate, including pg_dump and pg_restore
+at legacy V9 and V19. Expect table locks during initial adoption of
+restored varchar checks. PostgreSQL may have changed their cast syntax.
+Never repair Flyway history to get past a different constraint.
+
+Legacy SQL in db/migration ends at V19. Keep every file and its existing
+history. DatabaseMigrations coordinates that stream, the identity contract
+and finally db/caldav with its own caldav_migrations history. Qualify new
+domain DDL with public. The database owner needs CREATE SCHEMA permission.

@@ -1,11 +1,11 @@
 package org.busystack.caldav.management;
 
 import java.util.UUID;
-import org.busystack.caldav.security.RecentAuthentication;
-import org.busystack.caldav.security.audit.SecurityAudit;
 import org.busystack.caldav.sharing.GroupService;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.security.RecentAuthentication;
+import org.busystack.dav.security.audit.SecurityAudit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;

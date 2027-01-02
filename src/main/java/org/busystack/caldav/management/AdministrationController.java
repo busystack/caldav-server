@@ -1,7 +1,7 @@
 package org.busystack.caldav.management;
 
 import java.util.UUID;
-import org.busystack.caldav.security.audit.SecurityAudit;
+import org.busystack.dav.security.audit.SecurityAudit;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -11,11 +11,11 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 @Controller
 public class AdministrationController {
   private final AdministrationService administration;
-  private final org.busystack.caldav.config.DeploymentProperties deployment;
+  private final org.busystack.dav.config.DeploymentProperties deployment;
 
   public AdministrationController(
       AdministrationService administration,
-      org.busystack.caldav.config.DeploymentProperties deployment) {
+      org.busystack.dav.config.DeploymentProperties deployment) {
     this.administration = administration;
     this.deployment = deployment;
   }

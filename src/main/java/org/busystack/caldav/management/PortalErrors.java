@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.management.FormValidation;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.ui.Model;
@@ -21,9 +22,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
       PortabilityController.class,
       ReviewFormController.class,
       OperationalDiagnostics.class,
-      org.busystack.caldav.security.oauth.OAuthManagementController.class,
-      org.busystack.caldav.security.passkey.PasskeyPages.class,
-      org.busystack.caldav.security.session.SessionController.class
+      org.busystack.dav.security.oauth.OAuthManagementController.class,
+      org.busystack.dav.security.passkey.PasskeyPages.class,
+      org.busystack.dav.security.session.SessionController.class
     })
 public class PortalErrors {
   private final FormRecovery forms;
@@ -37,6 +38,7 @@ public class PortalErrors {
   @ExceptionHandler({
     IllegalArgumentException.class,
     StoreException.class,
+    org.busystack.dav.identity.IdentityFailure.class,
     DataAccessException.class,
     org.springframework.transaction.TransactionException.class,
     org.busystack.caldav.calendar.CalendarValidationException.class,
@@ -53,6 +55,8 @@ public class PortalErrors {
       HttpServletResponse response,
       Model model,
       org.springframework.security.core.Authentication auth) {
+    if (failure instanceof org.busystack.dav.identity.IdentityFailure identity)
+      failure = new StoreException(StoreException.Kind.valueOf(identity.kind().name()));
     pages.layout(auth, request, model);
     Map<String, String> errors = null;
     if (failure instanceof FormValidation invalid) errors = invalid.errors();
@@ -102,12 +106,18 @@ public class PortalErrors {
       title = "Action not allowed";
       message =
           "This account cannot perform that action. Return to a page available to your account.";
+    } else if (failure instanceof StoreException error
+        && error.kind() == StoreException.Kind.PRECONDITION) {
+      // A stale form uses a submitted revision. HTTP 412 requires a conditional request header.
+      status = 409;
+      title = "This form is out of date";
+      message =
+          "The resource or access changed since this form was opened. Reload its management page and review the current state before trying again.";
     } else if (failure instanceof StoreException error) {
       status =
           switch (error.kind()) {
             case NOT_FOUND -> 404;
             case FORBIDDEN -> 403;
-            case PRECONDITION -> 412;
             case LIMIT -> 413;
             default -> 409;
           };
@@ -115,7 +125,6 @@ public class PortalErrors {
           switch (status) {
             case 404 -> "Resource unavailable";
             case 403 -> "Permission required";
-            case 412 -> "This form is out of date";
             case 413 -> "Supported limit exceeded";
             default -> "The action conflicts with current data";
           };
@@ -123,8 +132,6 @@ public class PortalErrors {
           switch (status) {
             case 404, 403 ->
                 "The resource is no longer available to this account. Return to your available resources or ask the owner to review your access.";
-            case 412 ->
-                "The resource or access changed since this form was opened. Reload its management page and review the current state before trying again.";
             case 413 ->
                 "The request exceeds a supported size, count or processing limit. Use a smaller file or selection.";
             default ->

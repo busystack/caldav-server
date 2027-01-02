@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import javax.xml.namespace.QName;
+import org.busystack.dav.protocol.DavException;
 
 /** The supported, effective and writable views of the application's coarse DAV privilege model. */
 final class DavPrivileges {
@@ -18,7 +19,7 @@ final class DavPrivileges {
 
   private DavPrivileges() {}
 
-  static boolean calendarReports(DavNode.Kind kind) {
+  private static boolean writableCalendarNamespace(DavNode.Kind kind) {
     return Set.of(
             DavNode.Kind.CALENDAR, DavNode.Kind.RESOURCE, DavNode.Kind.HOME, DavNode.Kind.FOLDER)
         .contains(kind);
@@ -32,20 +33,20 @@ final class DavPrivileges {
     List<Privilege> privileges = new ArrayList<>();
     List<Privilege> reads = new ArrayList<>();
     reads.add(leaf(d("read-current-user-privilege-set"), "Read current privileges", true));
-    if (calendarReports(kind))
-      reads.add(leaf(c("read-free-busy"), "Read free/busy information", true));
+    if (kind != DavNode.Kind.PRINCIPAL)
+      reads.add(leaf(c("read-free-busy"), "Read free/busy information", false));
     privileges.add(
         new Privilege(d("read"), "Read calendar data and permitted properties", false, reads));
-    if (calendarReports(kind)) {
-      List<Privilege> writes = new ArrayList<>();
-      if (kind == DavNode.Kind.RESOURCE)
-        writes.add(leaf(d("write-content"), "Modify calendar resource data", true));
-      if (kind != DavNode.Kind.HOME)
-        writes.add(leaf(d("write-properties"), "Modify writable properties", true));
-      if (kind != DavNode.Kind.RESOURCE) {
-        writes.add(leaf(d("bind"), "Add collection members", true));
-        writes.add(leaf(d("unbind"), "Remove collection members", true));
-      }
+    if (writableCalendarNamespace(kind)) {
+      // RFC 3744 §§3.9–3.12 define the aggregate even when a contained operation
+      // does not apply to the target. Membership rights on non-collections are ignored.
+      // Keeping these four abstract prevents granting them independently.
+      List<Privilege> writes =
+          List.of(
+              leaf(d("bind"), "Add members to a collection", true),
+              leaf(d("unbind"), "Remove members from a collection", true),
+              leaf(d("write-properties"), "Modify writable properties", true),
+              leaf(d("write-content"), "Modify calendar object data", true));
       privileges.add(
           new Privilege(
               d("write"), "Modify supported content or collection members", false, writes));
@@ -70,9 +71,12 @@ final class DavPrivileges {
   }
 
   static List<QName> effective(DavNode.Kind kind, String permission) {
-    boolean owner = permission.equals("OWNER"), writable = !permission.equals("READ");
+    if (permission.equals("FREE_BUSY")) return List.of(c("read-free-busy"));
+    boolean owner = permission.equals("OWNER");
+    boolean writable = owner || permission.equals("WRITE");
     List<QName> result = new ArrayList<>(List.of(d("read")));
-    if (writable && calendarReports(kind)) result.add(d("write"));
+    if (kind != DavNode.Kind.PRINCIPAL) result.add(c("read-free-busy"));
+    if (writable && writableCalendarNamespace(kind)) result.add(d("write"));
     if (owner) {
       result.add(d("read-acl"));
       if (kind == DavNode.Kind.CALENDAR) result.add(d("write-acl"));
@@ -87,7 +91,9 @@ final class DavPrivileges {
       if (supported == null) throw new DavException(403, d("not-supported-privilege"));
       if (supported.abstractPrivilege()) throw new DavException(403, d("no-abstract"));
     }
-    if (!grants.contains(d("read")) || !Set.of(d("read"), d("write")).containsAll(grants))
+    if (grants.equals(Set.of(c("read-free-busy")))) return "FREE_BUSY";
+    if (!grants.contains(d("read"))
+        || !Set.of(d("read"), d("write"), c("read-free-busy")).containsAll(grants))
       throw new DavException(403, d("no-ace-conflict"));
     return grants.contains(d("write")) ? "WRITE" : "READ";
   }

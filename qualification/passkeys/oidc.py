@@ -7,7 +7,7 @@ import secrets
 import socket
 
 
-IMAGE = "busystack-keycloak-browser:26.8.1"
+IMAGE = "busystack-keycloak-browser:26.8.4"
 REALM = "browser-qualification"
 USERNAME = "realm-browser"
 INTERNAL_USERNAME = "federated-browser"
@@ -49,7 +49,7 @@ def configure(root, directory, base, execute, environment):
         "--volume", f"{directory / 'ca.pem'}:/input/ca.pem:ro",
         "--volume", f"{directory / 'server-password'}:/input/store-password:ro",
         "--volume", f"{public_trust}:/output", "--entrypoint", "keytool",
-        "eclipse-temurin:25-jdk@sha256:3ab7fc8d0b4ade8fef96903fb36767c1dbb4fd1535dcfad85b59c17afbbb5857",
+        "eclipse-temurin:25.0.5.1_2-jdk-resolute@sha256:0b7981c0306dc94e3ecb33daa687a2c0f6f9b8f47b099c0b5f808e2cd84ebbd2",
         "-importcert", "-noprompt", "-alias", "fixture-ca", "-file", "/input/ca.pem",
         "-keystore", "/output/trust.p12", "-storetype", "PKCS12", "-storepass:file", "/input/store-password"
     ], environment)

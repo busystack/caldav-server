@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import javax.xml.namespace.QName;
-import org.busystack.caldav.account.AccountService;
+import org.busystack.dav.account.AccountService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -681,7 +681,8 @@ class SyncPagingIT {
                       }
                       return 100;
                     },
-                    1000));
+                    1000),
+            Thread::startVirtualThread);
     try {
       assertThat(entered.await(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
       put("b.ics", "b", "committed-during-page");
@@ -733,7 +734,8 @@ class SyncPagingIT {
                             Thread.currentThread().interrupt();
                             throw new AssertionError(ex);
                           }
-                        }));
+                        }),
+            Thread::startVirtualThread);
     try {
       assertThat(locked.await(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
       cleanup.pruneExpired();
@@ -781,7 +783,8 @@ class SyncPagingIT {
                       }
                       return 100;
                     },
-                    1000));
+                    1000),
+            Thread::startVirtualThread);
     try {
       assertThat(entered.await(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
       store.share(owner, collection, other, null);

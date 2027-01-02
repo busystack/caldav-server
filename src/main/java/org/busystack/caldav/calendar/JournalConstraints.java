@@ -56,17 +56,6 @@ final class JournalConstraints {
         || DISALLOWED.stream().anyMatch(name -> !journal.getProperties(name).isEmpty())) invalid();
     for (var status : journal.getProperties(STATUS))
       if (!STATUSES.contains(status.getValue().toUpperCase(Locale.ROOT))) invalid();
-    var styled = journal.getProperties("STYLED-DESCRIPTION");
-    if (styled.size() > 1
-        && styled.stream()
-                .filter(
-                    property ->
-                        property
-                            .getParameter("DERIVED")
-                            .map(parameter -> !parameter.getValue().equalsIgnoreCase("TRUE"))
-                            .orElse(true))
-                .count()
-            != 1) invalid();
     if (start == null
         && (!journal.getProperties(RRULE).isEmpty()
             || !journal.getProperties(RDATE).isEmpty()
@@ -74,43 +63,6 @@ final class JournalConstraints {
     if (journal instanceof ComponentContainer<?> container)
       for (Component child : container.getComponents()) {
         if (!CHILDREN.contains(child.getName())) invalid();
-        validateChild(child);
-      }
-  }
-
-  private static void validateChild(Component child) {
-    // RFC 10051 §12.1 defines VSTATUS without a UID. CalendarConstraints validates it.
-    if (child.getName().equals("VSTATUS")) return;
-    if (child.getProperties(UID).size() != 1 || child.getRequiredProperty(UID).getValue().isBlank())
-      invalid();
-    boolean participant = child.getName().equals("PARTICIPANT");
-    if (participant && child.getProperties("PARTICIPANT-TYPE").size() != 1) invalid();
-    Set<String> singleton =
-        switch (child.getName()) {
-          case "PARTICIPANT" ->
-              Set.of(
-                  "CALENDAR-ADDRESS",
-                  CREATED,
-                  DESCRIPTION,
-                  DTSTAMP,
-                  GEO,
-                  LAST_MODIFIED,
-                  PRIORITY,
-                  SEQUENCE,
-                  STATUS,
-                  SUMMARY,
-                  URL);
-          case "VLOCATION" -> Set.of(DESCRIPTION, GEO, "LOCATION-TYPE", "NAME");
-          case "VRESOURCE" -> Set.of(DESCRIPTION, GEO, "NAME", "RESOURCE-TYPE");
-          default -> throw new IllegalStateException("Unexpected journal child");
-        };
-    if (singleton.stream().anyMatch(name -> child.getProperties(name).size() > 1)) invalid();
-    if (child instanceof ComponentContainer<?> nested)
-      for (Component component : nested.getComponents()) {
-        if (!participant
-            || !Set.of("VLOCATION", "VRESOURCE", "VSTATUS").contains(component.getName()))
-          invalid();
-        validateChild(component);
       }
   }
 

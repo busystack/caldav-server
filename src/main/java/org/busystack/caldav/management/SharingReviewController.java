@@ -60,7 +60,7 @@ final class SharingReviewController {
     model.addAttribute(
         "consequence",
         "This removes the "
-            + (grant.permission().equals("WRITE") ? "read and write" : "read-only")
+            + PortalService.accessLabel(grant.permission()).toLowerCase(java.util.Locale.ROOT)
             + " grant to "
             + grant.collection()
             + ". "
@@ -86,7 +86,7 @@ final class SharingReviewController {
       RedirectAttributes flash) {
     if (!confirmed)
       return "redirect:" + removalPath(id, kind, target, directPage, groupPage, effectivePage);
-    if (!java.util.Set.of("READ", "WRITE").contains(expected))
+    if (!java.util.Set.of("FREE_BUSY", "READ", "WRITE").contains(expected))
       throw new StoreException(StoreException.Kind.PRECONDITION);
     boolean group = kind.equals("group");
     if (group) sharing.group(auth, id, UUID.fromString(target), "REVOKE", expected);

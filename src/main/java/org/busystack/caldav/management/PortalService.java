@@ -9,17 +9,18 @@ import java.util.Set;
 import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
-import org.busystack.caldav.config.DeploymentProperties;
 import org.busystack.caldav.protocol.DavPaths;
 import org.busystack.caldav.protocol.DavXml;
-import org.busystack.caldav.security.RecentAuthentication;
-import org.busystack.caldav.security.audit.SecurityAudit;
-import org.busystack.caldav.security.audit.SecurityHashes;
 import org.busystack.caldav.storage.CalendarStore;
 import org.busystack.caldav.storage.DavStore;
 import org.busystack.caldav.storage.StoreException;
 import org.busystack.caldav.storage.WriteCondition;
 import org.busystack.caldav.xml.XmlCharacters;
+import org.busystack.dav.config.DeploymentProperties;
+import org.busystack.dav.management.FormValidation;
+import org.busystack.dav.security.RecentAuthentication;
+import org.busystack.dav.security.audit.SecurityAudit;
+import org.busystack.dav.security.audit.SecurityHashes;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -61,7 +62,7 @@ public class PortalService {
     }
 
     public boolean writable() {
-      return !"READ".equals(permission);
+      return owned() || "WRITE".equals(permission);
     }
   }
 
@@ -108,7 +109,7 @@ public class PortalService {
         "SELECT "
             + "(SELECT count(*) FROM user_credentials k JOIN user_entities u ON u.id=k.user_entity_user_id WHERE u.account_id=?),"
             + "(SELECT count(*) FROM collections WHERE owner_id=?),"
-            + "(SELECT count(*) FROM collections c JOIN collection_effective_members m ON m.collection_id=c.id WHERE m.account_id=? AND c.owner_id<>?),"
+            + "(SELECT count(*) FROM collections c JOIN collection_effective_members m ON m.collection_id=c.id WHERE m.account_id=? AND c.owner_id<>? AND m.permission<>'FREE_BUSY'),"
             + "(SELECT count(*) FROM dav_credentials WHERE account_id=? AND revoked_at IS NULL AND expires_at>now()),"
             + "(SELECT count(*) FROM account_recovery_codes WHERE account_id=? AND used_at IS NULL AND revoked_at IS NULL AND recovery_epoch=(SELECT recovery_epoch FROM system_state WHERE id=1) AND expires_at>now())",
         (rs, row) ->
@@ -148,7 +149,7 @@ public class PortalService {
                 + "LEFT JOIN collection_effective_members e ON e.collection_id=c.id AND e.account_id=? "
                 + "LEFT JOIN dav_collection_properties d ON d.collection_id=c.id AND d.namespace='urn:ietf:params:xml:ns:caldav' AND d.name='calendar-description' "
                 + "LEFT JOIN dav_collection_properties k ON k.collection_id=c.id AND k.namespace='http://apple.com/ns/ical/' AND k.name='calendar-color' "
-                + "WHERE (c.owner_id=b.home_id OR e.account_id IS NOT NULL)"
+                + "WHERE (c.owner_id=b.home_id OR e.permission IN ('READ','WRITE'))"
                 + restriction
                 + " AND strpos(lower(c.name),lower(?))>0 ORDER BY lower(c.name),c.id LIMIT 51 OFFSET ?",
             (rs, row) ->
@@ -389,6 +390,7 @@ public class PortalService {
   public static String accessLabel(String permission) {
     return switch (permission) {
       case "OWNER" -> "Owner";
+      case "FREE_BUSY" -> "Free/busy only";
       case "WRITE" -> "Read and write";
       default -> "Read-only";
     };

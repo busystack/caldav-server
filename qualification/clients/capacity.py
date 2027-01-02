@@ -30,6 +30,18 @@ def selective_query(request):
     return request('REPORT',body=XML.tostring(query),headers={'Depth':'1','Content-Type':'application/xml'},timeout=150)
 
 
+def sync_body(token, content):
+    document = XML.Element(D+'sync-collection')
+    XML.SubElement(document, D+'sync-token').text = token
+    XML.SubElement(document, D+'sync-level').text = '1'
+    XML.SubElement(XML.SubElement(document, D+'limit'), D+'nresults').text = '97'
+    prop = XML.SubElement(document, D+'prop')
+    XML.SubElement(prop, D+'getetag')
+    if content:
+        XML.SubElement(prop, C+'calendar-data')
+    return XML.tostring(document)
+
+
 def main():
     import icalendar
     url=os.environ['BUSYSTACK_CAPACITY_URL']
@@ -46,12 +58,7 @@ def main():
                 metrics['requests']+=1;metrics['responseBytes']+=len(data);metrics['largestResponseBytes']=max(metrics['largestResponseBytes'],len(data))
             return response.status,response.headers,data
     def page(token,content):
-        document=XML.Element(D+'sync-collection');XML.SubElement(document,D+'sync-token').text=token
-        XML.SubElement(document,D+'sync-level').text='1'
-        prop=XML.SubElement(document,D+'prop');XML.SubElement(prop,D+'getetag')
-        if content: XML.SubElement(prop,C+'calendar-data')
-        XML.SubElement(XML.SubElement(document,D+'limit'),D+'nresults').text='97'
-        status,_,body=request('REPORT',body=XML.tostring(document),headers={'Depth':'1','Content-Type':'application/xml'})
+        status,_,body=request('REPORT',body=sync_body(token, content),headers={'Depth':'1','Content-Type':'application/xml'})
         assert status==207, (status,body[:200])
         root=XML.fromstring(body);next_token=root.findtext(D+'sync-token');assert next_token
         rows=[];partial=False

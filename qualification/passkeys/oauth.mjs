@@ -47,7 +47,8 @@ export async function qualifyOAuth(page, base, privateValues, administratorPage 
       const headings = await page.locator('h1').allInnerTexts();
       throw new Error(`Consent page unavailable: status=${authorizationPage.status()}, path=${new URL(page.url()).pathname}, headings=${JSON.stringify(headings)}`);
     }
-    await captureWorkflow(page,'oauth-consent');
+    if (process.env.BUSYSTACK_UPGRADE_FROM !== '0.1.0' || !options.retainGrant)
+      await captureWorkflow(page,'oauth-consent');
     const consentState = await page.locator('form').filter({has: page.getByRole('button', {name: 'Authorize application', exact: true})}).locator('input[name=state]').inputValue();
     privateValues.push(consentState);
     const missingCsrf = await page.evaluate(async values => (await fetch(values.target, {

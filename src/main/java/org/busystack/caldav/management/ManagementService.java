@@ -3,10 +3,11 @@ package org.busystack.caldav.management;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.busystack.caldav.account.AccountService;
-import org.busystack.caldav.security.IssuanceIntents;
-import org.busystack.caldav.security.RecentAuthentication;
 import org.busystack.caldav.storage.CalendarStore;
+import org.busystack.dav.account.AccountService;
+import org.busystack.dav.management.FormValidation;
+import org.busystack.dav.security.IssuanceIntents;
+import org.busystack.dav.security.RecentAuthentication;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -45,18 +46,26 @@ public class ManagementService {
 
   private final AccountService accounts;
   private final IssuanceIntents intents;
-  private final org.busystack.caldav.security.audit.SecurityAudit audit;
+  private final org.busystack.dav.security.audit.SecurityAudit audit;
   private final CalendarStore calendars;
   private final JdbcTemplate jdbc;
-  private final org.busystack.caldav.security.session.SessionSecurity sessions;
+  private final org.busystack.dav.security.session.SessionSecurity sessions;
+
+  private final org.busystack.dav.security.DigestCredentials digests;
+  private final boolean digestEnabled;
 
   public ManagementService(
       AccountService accounts,
       CalendarStore calendars,
       JdbcTemplate jdbc,
-      org.busystack.caldav.security.session.SessionSecurity sessions,
+      org.busystack.dav.security.session.SessionSecurity sessions,
       IssuanceIntents intents,
-      org.busystack.caldav.security.audit.SecurityAudit audit) {
+      org.busystack.dav.security.audit.SecurityAudit audit,
+      org.busystack.dav.security.DigestCredentials digests,
+      org.springframework.beans.factory.ObjectProvider<org.busystack.dav.security.DavDigest>
+          valve) {
+    this.digests = digests;
+    this.digestEnabled = valve.getIfAvailable() != null;
     this.accounts = accounts;
     this.calendars = calendars;
     this.jdbc = jdbc;
@@ -201,8 +210,17 @@ public class ManagementService {
     return actor;
   }
 
+  public boolean digestEnabled() {
+    return digestEnabled;
+  }
+
   @Transactional
   public AccountService.IssuedCredential issue(Authentication auth, String label, int days) {
+    return issue(auth, label, days, false);
+  }
+
+  private AccountService.IssuedCredential issue(
+      Authentication auth, String label, int days, boolean digest) {
     RecentAuthentication.requireMfa(auth);
     if (days < 1 || days > 365)
       throw FormValidation.field("days", "Choose an expiration of 1–365 days.");
@@ -214,22 +232,34 @@ public class ManagementService {
         || label.codePoints().anyMatch(Character::isISOControl))
       throw FormValidation.field(
           "label", "Use a credential label of 1–100 characters without control characters.");
-    return accounts.issueDavCredential(actor, label, Instant.now().plusSeconds(days * 86400L));
+    Instant expires = Instant.now().plusSeconds(days * 86400L);
+    if (!digest) return accounts.issueDavCredential(actor, label, expires);
+    if (!digestEnabled)
+      throw new org.springframework.security.access.AccessDeniedException("Digest disabled");
+    var issued = digests.issue(actor, label, expires);
+    return new AccountService.IssuedCredential(
+        issued.id(), issued.login(), issued.secret(), issued.expiresAt());
   }
 
   @Transactional
   public CredentialResult issue(
       Authentication auth, String label, int days, UUID intent, String context) {
+    return issue(auth, label, days, intent, context, false);
+  }
+
+  @Transactional
+  public CredentialResult issue(
+      Authentication auth, String label, int days, UUID intent, String context, boolean digest) {
     RecentAuthentication.requireMfa(auth);
     var account = sessions.assertForReset(auth);
     var claim =
         intents.claim(account, intent, IssuanceIntents.Purpose.APPLICATION_PASSWORD, context);
     if (claim.consumed()) return new CredentialResult(null, claim.result());
-    var issued = issue(auth, label, days);
+    var issued = issue(auth, label, days, digest);
     audit.record(
         account.id(),
-        org.busystack.caldav.security.audit.SecurityAudit.Action.APPLICATION_PASSWORD_ISSUED,
-        org.busystack.caldav.security.audit.SecurityAudit.Outcome.SUCCESS,
+        org.busystack.dav.security.audit.SecurityAudit.Action.APPLICATION_PASSWORD_ISSUED,
+        org.busystack.dav.security.audit.SecurityAudit.Outcome.SUCCESS,
         null);
     intents.consume(claim, issued.id());
     return new CredentialResult(issued, issued.id());
@@ -261,9 +291,9 @@ public class ManagementService {
   public void share(Authentication auth, UUID collection, String username, String permission) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     RecentAuthentication.requireMfa(auth);
-    if (!java.util.Set.of("READ", "WRITE", "REVOKE").contains(permission))
+    if (!java.util.Set.of("FREE_BUSY", "READ", "WRITE", "REVOKE").contains(permission))
       throw FormValidation.field(
-          "permission", "Choose read-only, read and write, or remove the grant.");
+          "permission", "Choose free/busy only, read-only, read and write, or remove the grant.");
     var member = accounts.find(username);
     if (member == null || (!member.enabled() && !"REVOKE".equals(permission)))
       throw FormValidation.field("username", "Enter the exact username of an active account.");

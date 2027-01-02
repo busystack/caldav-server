@@ -3,9 +3,10 @@ package org.busystack.caldav.management;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
-import org.busystack.caldav.account.AccountService;
-import org.busystack.caldav.security.audit.SecurityAudit;
 import org.busystack.caldav.storage.StoreException;
+import org.busystack.dav.account.AccountService;
+import org.busystack.dav.management.FormValidation;
+import org.busystack.dav.security.audit.SecurityAudit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -117,7 +118,7 @@ public class AdministrationService {
 
   @Transactional
   public UUID create(Authentication auth, String username, String displayName, String password) {
-    org.busystack.caldav.security.RecentAuthentication.requireMfa(auth);
+    org.busystack.dav.security.RecentAuthentication.requireMfa(auth);
     management.requireAdministrator(auth);
     FormValidation.account(username, displayName, password);
     if (accounts.find(username) != null)
@@ -142,7 +143,7 @@ public class AdministrationService {
 
   @Transactional
   public void edit(Authentication auth, UUID id, String expected, String displayName) {
-    org.busystack.caldav.security.RecentAuthentication.requireMfa(auth);
+    org.busystack.dav.security.RecentAuthentication.requireMfa(auth);
     management.requireAdministrator(auth);
     account(auth, id);
     if (!FormValidation.displayName(displayName))

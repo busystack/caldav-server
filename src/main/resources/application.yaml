@@ -1,6 +1,8 @@
 busystack:
   dav:
-    allow-sync-depth-one: true
+    digest-enabled: false
+    allow-sync-depth-one: false
+    repair-local-observance-until: false
 spring:
   session:
     timeout: 30m
@@ -50,7 +52,8 @@ server:
     session:
       timeout: 30m
       cookie:
-        name: JSESSIONID
+        name: __Host-CalDAV
+        path: /
         secure: true
         http-only: true
         same-site: lax

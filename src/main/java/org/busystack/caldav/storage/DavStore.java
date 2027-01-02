@@ -10,6 +10,10 @@ import java.util.Set;
 import java.util.UUID;
 import javax.xml.namespace.QName;
 import org.busystack.caldav.calendar.CalendarContent;
+import org.busystack.caldav.calendar.CalendarMedia;
+import org.busystack.caldav.calendar.CalendarValidationException;
+import org.busystack.caldav.calendar.query.QueryException;
+import org.busystack.caldav.storage.DavStore.MemberValidationFailure.Kind;
 import org.busystack.caldav.xml.XmlCharacters;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -51,6 +55,53 @@ public class DavStore {
 
   public record PutResult(CalendarStore.Resource resource, boolean created, boolean transformed) {}
 
+  /**
+   * A recursive operation failed at a specific member. Keep its existing binding, including the
+   * actor's home, rather than constructing a destination URL outside the namespace budget.
+   */
+  public static final class MemberValidationFailure extends RuntimeException {
+    public enum Kind {
+      CALENDAR,
+      NAMESPACE,
+      PROPERTY_BUDGET,
+      COMPLEXITY,
+      OWNER
+    }
+
+    private final Kind kind;
+    private final List<String> path;
+    private final boolean collection;
+
+    private MemberValidationFailure(
+        Binding binding, String name, Kind kind, RuntimeException failure) {
+      super(failure);
+      var segments = new ArrayList<>(List.of("calendars", binding.home().toString()));
+      segments.addAll(List.of(binding.path().split("/")));
+      if (name != null) segments.add(name);
+      path = List.copyOf(segments);
+      collection = name == null;
+      this.kind = kind;
+    }
+
+    public Kind kind() {
+      return kind;
+    }
+
+    public boolean collection() {
+      return collection;
+    }
+
+    public List<String> path() {
+      return path;
+    }
+
+    public CalendarValidationException.Reason reason() {
+      return getCause() instanceof CalendarValidationException invalid
+          ? invalid.reason()
+          : CalendarValidationException.Reason.INVALID_DATA;
+    }
+  }
+
   private static final int MAX_ROWS = 10000;
   private static final QName DISPLAY_NAME = new QName("DAV:", "displayname");
   private final JdbcTemplate jdbc;
@@ -74,6 +125,14 @@ public class DavStore {
   }
 
   public Entry resolve(UUID actor, UUID home, String path) {
+    return resolve(actor, home, path, false);
+  }
+
+  public Entry resolveForFreeBusy(UUID actor, UUID home, String path) {
+    return resolve(actor, home, path, true);
+  }
+
+  private Entry resolve(UUID actor, UUID home, String path, boolean freeBusy) {
     requireEnabled(actor);
     checkPath(path, true);
     if (path.isEmpty()) {
@@ -98,24 +157,43 @@ public class DavStore {
       if (!actor.equals(home)) forbidden();
       return new Entry(binding, null, "OWNER");
     }
-    var collection = calendars.collection(actor, binding.collectionId());
-    return new Entry(binding, collection, permission(actor, collection.id()));
+    var collection =
+        freeBusy
+            ? calendars.freeBusyCollection(actor, binding.collectionId())
+            : calendars.collection(actor, binding.collectionId());
+    return new Entry(binding, collection, effectivePermission(actor, collection));
   }
 
   public List<Entry> children(UUID actor, UUID home, String path) {
-    Entry parent = resolve(actor, home, path);
+    return children(actor, home, path, false);
+  }
+
+  public List<Entry> childrenForFreeBusy(UUID actor, UUID home, String path) {
+    return children(actor, home, path, true);
+  }
+
+  private List<Entry> children(UUID actor, UUID home, String path, boolean freeBusy) {
+    Entry parent = resolve(actor, home, path, freeBusy);
     if (parent.binding().calendar()) return List.of();
     List<String> paths =
         jdbc.queryForList(
-            "SELECT path FROM dav_bindings WHERE home_id=? AND left(path,?)=? AND position('/' in substring(path from ?))=0 ORDER BY path LIMIT ?",
+            """
+            SELECT b.path FROM public.dav_bindings b
+            LEFT JOIN public.collection_effective_members e
+              ON e.collection_id=b.collection_id AND e.account_id=b.home_id
+            WHERE b.home_id=? AND left(b.path,?)=? AND position('/' in substring(b.path from ?))=0
+              AND (? OR e.permission IS DISTINCT FROM 'FREE_BUSY')
+            ORDER BY b.path LIMIT ?
+            """,
             String.class,
             home,
             characters(prefix(path)),
             prefix(path),
             characters(prefix(path)) + 1,
+            freeBusy,
             MAX_ROWS + 1);
     bounded(paths.size());
-    return paths.stream().map(child -> resolve(actor, home, child)).toList();
+    return paths.stream().map(child -> resolve(actor, home, child, freeBusy)).toList();
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -167,6 +245,17 @@ public class DavStore {
   @Transactional
   public PutResult putResource(
       UUID actor, UUID collection, String name, byte[] content, WriteCondition condition) {
+    return putResource(actor, collection, name, content, condition, CalendarMedia.UNDECLARED);
+  }
+
+  @Transactional
+  public PutResult putResource(
+      UUID actor,
+      UUID collection,
+      String name,
+      byte[] content,
+      WriteCondition condition,
+      CalendarMedia media) {
     org.busystack.caldav.storage.DavMutationLock.shared(jdbc);
     if (content == null || content.length == 0)
       throw new org.busystack.caldav.calendar.CalendarValidationException(
@@ -175,22 +264,25 @@ public class DavStore {
     lockCollections(collection);
     requireWrite(actor, collection);
     var current = calendars.get(actor, collection, name);
-    var written = calendars.putAdmitted(actor, collection, name, null, content, condition);
+    var written = calendars.putAdmitted(actor, collection, name, null, content, condition, media);
     return new PutResult(written.resource(), current == null, written.transformed());
   }
 
   public String permission(UUID actor, UUID collection) {
-    var stored = calendars.collection(actor, collection);
+    return effectivePermission(actor, calendars.collection(actor, collection));
+  }
+
+  private String effectivePermission(UUID actor, CalendarStore.Collection stored) {
     if (stored.owner().equals(actor)) return "OWNER";
     var permissions =
         jdbc.queryForList(
             "SELECT permission FROM collection_effective_members WHERE collection_id=? AND account_id=?",
             String.class,
-            collection,
+            stored.id(),
             actor);
     if (permissions.isEmpty())
       throw new StoreException(
-          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, collection);
+          StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.READ, stored.id());
     return permissions.getFirst();
   }
 
@@ -216,7 +308,7 @@ public class DavStore {
     for (Member member : members) {
       if (member.account().equals(actor)
           || !distinct.add(member.account())
-          || !Set.of("READ", "WRITE").contains(member.permission()))
+          || !Set.of("FREE_BUSY", "READ", "WRITE").contains(member.permission()))
         throw new IllegalArgumentException("Invalid collection ACL");
       if (member.group()) {
         if (!isGroupPrincipal(member.account()))
@@ -467,6 +559,16 @@ public class DavStore {
     return deadProperties(actor, collection, resourceName, Set.of(name)).get(name);
   }
 
+  /** Resolve floating times for free/busy without granting general property access. */
+  public String freeBusyTimezone(UUID actor, UUID collection) {
+    calendars.freeBusyCollection(actor, collection);
+    var name = new QName("urn:ietf:params:xml:ns:caldav", "calendar-timezone");
+    return readProperties(
+            new PropertyTarget("dav_collection_properties", "collection_id=?", List.of(collection)),
+            Set.of(name))
+        .get(name);
+  }
+
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Map<QName, String> folderProperties(
       UUID actor, UUID home, String path, Set<QName> selected) {
@@ -661,12 +763,11 @@ public class DavStore {
     checkPath(path, false);
     lockHomes(home);
     Entry entry = resolve(actor, home, path);
-    condition.check(bindingEtag(entry), true);
     List<Binding> tree = tree(home, path);
     lockCollections(
         tree.stream().filter(Binding::calendar).map(Binding::collectionId).toArray(UUID[]::new));
-    for (Binding binding : tree)
-      if (binding.calendar()) requireOwner(actor, binding.collectionId());
+    for (Binding binding : tree) requireRemoval(actor, path, binding);
+    condition.checkBinding(bindingEtag(entry));
     for (Binding binding : tree)
       if (binding.calendar())
         jdbc.update("DELETE FROM collections WHERE id=?", binding.collectionId());
@@ -711,8 +812,8 @@ public class DavStore {
     if (destination != null && !overwrite)
       throw new StoreException(StoreException.Kind.PRECONDITION);
     if (destination != null && !destination.uid().equals(source.uid()))
-      throw new StoreException(StoreException.Kind.UID_CONFLICT);
-    CalendarContent.parse(
+      throw StoreException.uidConflict(destinationName);
+    CalendarContent.forStorage(
         source.content(), calendars.collection(actor, destinationCollection).component());
     var duplicate =
         jdbc.queryForList(
@@ -721,13 +822,10 @@ public class DavStore {
             destinationCollection,
             source.uid(),
             destinationName);
-    if (duplicate.stream()
-        .anyMatch(
-            name ->
-                !move
-                    || !sourceCollection.equals(destinationCollection)
-                    || !name.equals(sourceName)))
-      throw new StoreException(StoreException.Kind.UID_CONFLICT);
+    for (String name : duplicate) {
+      if (!move || !sourceCollection.equals(destinationCollection) || !name.equals(sourceName))
+        throw StoreException.uidConflict(name);
+    }
     java.sql.Timestamp unchangedDate =
         destination != null && java.util.Arrays.equals(source.content(), destination.content())
             ? java.sql.Timestamp.from(destination.modifiedAt())
@@ -834,17 +932,22 @@ public class DavStore {
     replaced.stream().filter(Binding::calendar).map(Binding::collectionId).forEach(ids::add);
     lockCollections(ids.toArray(UUID[]::new));
     source = resolve(actor, sourceHome, sourcePath);
-    condition.check(bindingEtag(source), true);
     for (Binding item : selected) {
-      calendarsIfVisible(actor, item);
-      if (move && item.calendar()) requireOwner(actor, item.collectionId());
+      if (move) requireRemoval(actor, sourcePath, item);
+      else if (item.calendar()) calendars.collection(actor, item.collectionId());
     }
-    for (Binding item : replaced) if (item.calendar()) requireOwner(actor, item.collectionId());
+    for (Binding item : replaced) requireRemoval(actor, destinationPath, item);
+    condition.checkBinding(bindingEtag(source));
     // Validate the entire resulting namespace before deleting an overwritten destination.
     for (Binding item : selected) {
       String target = destinationPath + item.path().substring(sourcePath.length());
-      DavNamespace.binding(target, item.calendar());
-      propertyCopyBudget(item, deep);
+      try {
+        DavNamespace.binding(target, item.calendar());
+      } catch (IllegalArgumentException invalid) {
+        if (item.path().equals(sourcePath)) throw invalid;
+        throw new MemberValidationFailure(item, null, Kind.NAMESPACE, invalid);
+      }
+      propertyCopyBudget(item, sourcePath, deep);
       if (item.calendar() && deep) {
         String component = calendars.collection(actor, item.collectionId()).component();
         jdbc.query(
@@ -858,10 +961,25 @@ public class DavStore {
             },
             (org.springframework.jdbc.core.RowCallbackHandler)
                 rs -> {
-                  DavNamespace.resource(target, rs.getString(1));
+                  String name = rs.getString(1);
+                  try {
+                    DavNamespace.resource(target, name);
+                  } catch (IllegalArgumentException invalid) {
+                    throw new MemberValidationFailure(item, name, Kind.NAMESPACE, invalid);
+                  }
                   // Previously accepted invalid content remains retrievable, but cannot be
                   // admitted at another URI by bypassing the current write-time constraints.
-                  org.busystack.caldav.calendar.CalendarContent.parse(rs.getBytes(2), component);
+                  try {
+                    CalendarContent.forStorage(rs.getBytes(2), component);
+                  } catch (CalendarValidationException invalid) {
+                    throw new MemberValidationFailure(item, name, Kind.CALENDAR, invalid);
+                  } catch (QueryException invalid) {
+                    var kind =
+                        invalid.kind() == QueryException.Kind.LIMIT_EXCEEDED
+                            ? Kind.COMPLEXITY
+                            : Kind.CALENDAR;
+                    throw new MemberValidationFailure(item, name, kind, invalid);
+                  }
                 });
       }
     }
@@ -945,11 +1063,19 @@ public class DavStore {
     return !existed;
   }
 
-  private void calendarsIfVisible(UUID actor, Binding item) {
-    if (item.calendar()) calendars.collection(actor, item.collectionId());
+  private void requireRemoval(UUID actor, String root, Binding item) {
+    if (!item.calendar()) return;
+    try {
+      requireOwner(actor, item.collectionId());
+    } catch (StoreException failure) {
+      // Never expose the name of a hidden binding. OWNER is checked only after read access.
+      if (item.path().equals(root)
+          || failure.requiredAccess() != StoreException.RequiredAccess.OWNER) throw failure;
+      throw new MemberValidationFailure(item, null, Kind.OWNER, failure);
+    }
   }
 
-  private void propertyCopyBudget(Binding binding, boolean deep) {
+  private void propertyCopyBudget(Binding binding, String root, boolean deep) {
     boolean excessive;
     if (!binding.calendar())
       excessive =
@@ -966,15 +1092,20 @@ public class DavStore {
                   "SELECT count(*)>1000 OR COALESCE(sum(octet_length(xml)),0)>1048576 FROM dav_collection_properties WHERE collection_id=?",
                   Boolean.class,
                   binding.collectionId()));
-      if (deep && !excessive)
-        excessive =
-            Boolean.TRUE.equals(
-                jdbc.queryForObject(
-                    "SELECT EXISTS(SELECT 1 FROM dav_resource_properties WHERE collection_id=? GROUP BY resource_name HAVING count(*)>1000 OR sum(octet_length(xml))>1048576)",
-                    Boolean.class,
-                    binding.collectionId()));
+      if (deep && !excessive) {
+        var names =
+            jdbc.queryForList(
+                "SELECT resource_name FROM dav_resource_properties WHERE collection_id=? GROUP BY resource_name HAVING count(*)>1000 OR sum(octet_length(xml))>1048576 ORDER BY resource_name LIMIT 1",
+                String.class,
+                binding.collectionId());
+        if (!names.isEmpty())
+          throw new MemberValidationFailure(binding, names.getFirst(), Kind.PROPERTY_BUDGET, null);
+      }
     }
-    if (excessive) limit();
+    if (excessive) {
+      if (binding.path().equals(root)) limit();
+      throw new MemberValidationFailure(binding, null, Kind.PROPERTY_BUDGET, null);
+    }
   }
 
   private Map<QName, String> folderProperties(UUID home, String path) {
@@ -1087,6 +1218,7 @@ public class DavStore {
           "calendar-user-address-set",
           "supported-calendar-component-set",
           "supported-calendar-data",
+          "supported-task-mode-set",
           "max-resource-size",
           "min-date-time",
           "max-date-time",
@@ -1181,7 +1313,7 @@ public class DavStore {
   }
 
   private void requireWrite(UUID actor, UUID id) {
-    if ("READ".equals(permission(actor, id)))
+    if (!Set.of("OWNER", "WRITE").contains(permission(actor, id)))
       throw new StoreException(
           StoreException.Kind.FORBIDDEN, StoreException.RequiredAccess.WRITE, id);
   }

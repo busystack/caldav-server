@@ -16,6 +16,7 @@ public final class StrictContentHandler extends DefaultContentHandler
   private final Map<String, String> currentParameters = new HashMap<>();
   private static final Set<String> DATE_PROPERTIES =
       Set.of(
+          Property.ACKNOWLEDGED,
           Property.DTSTART,
           Property.DTEND,
           Property.DUE,
@@ -27,7 +28,12 @@ public final class StrictContentHandler extends DefaultContentHandler
           Property.RDATE,
           Property.EXDATE);
   private static final Set<String> UTC_PROPERTIES =
-      Set.of(Property.DTSTAMP, Property.CREATED, Property.LAST_MODIFIED, Property.COMPLETED);
+      Set.of(
+          Property.ACKNOWLEDGED,
+          Property.DTSTAMP,
+          Property.CREATED,
+          Property.LAST_MODIFIED,
+          Property.COMPLETED);
   private static final Set<String> SINGLE =
       Set.of(
           "ALTREP",
@@ -37,7 +43,9 @@ public final class StrictContentHandler extends DefaultContentHandler
           "DERIVED",
           "ENCODING",
           "FMTTYPE",
+          "GAP",
           "FBTYPE",
+          "LABEL",
           "LANGUAGE",
           "ORDER",
           "PARTSTAT",
@@ -66,6 +74,8 @@ public final class StrictContentHandler extends DefaultContentHandler
               factories.addFirst(new TaskFactory());
               factories.removeIf(factory -> factory.supports(Component.VJOURNAL));
               factories.addFirst(new JournalFactory());
+              factories.removeIf(factory -> factory.supports(Component.VALARM));
+              factories.addFirst(new AlarmFactory());
               factories.addFirst(new net.fortuna.ical4j.model.component.VStatus.Factory());
               factories.removeIf(factory -> factory.supports(Component.VTIMEZONE));
               factories.addFirst(new CalendarTimezoneFactory());
@@ -86,6 +96,7 @@ public final class StrictContentHandler extends DefaultContentHandler
               factories.addFirst(new TaskFactory.StatusFactory());
               factories.addFirst(new TaskFactory.EstimatedDurationFactory());
               factories.addFirst(new net.fortuna.ical4j.model.property.TaskMode.Factory());
+              factories.addFirst(new net.fortuna.ical4j.model.property.Proximity.Factory());
               factories.addFirst(new net.fortuna.ical4j.model.property.Reason.Factory());
               factories.addFirst(new TaskFactory.SubstateFactory());
               factories.addFirst(new ParticipantTypeFactory());
@@ -103,12 +114,12 @@ public final class StrictContentHandler extends DefaultContentHandler
 
   @Override
   public void propertyValue(String value) {
+    CalendarPropertyRules.validate(
+        components.isEmpty() ? "VCALENDAR" : components.getFirst(),
+        currentProperty,
+        currentParameters,
+        value);
     String declared = currentParameters.getOrDefault(Parameter.VALUE, "").toUpperCase(Locale.ROOT);
-    // RFC 5545 §§3.3,3.8.1.1 define only URI and BINARY for ATTACH.
-    if (Property.ATTACH.equals(currentProperty)
-        && !declared.isEmpty()
-        && !Set.of("URI", "BINARY").contains(declared))
-      throw new IllegalArgumentException("Invalid attachment value type");
     if ("STRUCTURED-DATA".equals(currentProperty)) {
       // RFC 9073 §6.6 distinguishes linked data from inline text and binary.
       if (!Set.of("URI", "TEXT", "BINARY").contains(declared))
@@ -117,15 +128,7 @@ public final class StrictContentHandler extends DefaultContentHandler
           && (!currentParameters.containsKey("SCHEMA")
               || !currentParameters.containsKey("FMTTYPE")))
         throw new IllegalArgumentException("Inline structured data requires SCHEMA and FMTTYPE");
-      boolean binary = declared.equals("BINARY");
-      if (binary != "BASE64".equalsIgnoreCase(currentParameters.get("ENCODING")))
-        throw new IllegalArgumentException("Invalid structured data encoding");
-      if (binary) {
-        if (value.length() % 4 != 0) throw new IllegalArgumentException("Invalid binary length");
-        Base64.getDecoder().decode(value);
-      } else if (declared.equals("TEXT")) {
-        org.busystack.caldav.calendar.CalendarTextValues.scalar(value);
-      }
+      if (declared.equals("TEXT")) org.busystack.caldav.calendar.CalendarTextValues.scalar(value);
     }
     if ("STYLED-DESCRIPTION".equals(currentProperty)) {
       if (!Set.of("URI", "TEXT").contains(declared))
@@ -145,12 +148,6 @@ public final class StrictContentHandler extends DefaultContentHandler
           throw new IllegalArgumentException("Invalid TIME value");
       }
     }
-    // RFC 5545 §3.3.14 forbids negative zero; parsing to ZoneOffset loses its sign.
-    if ((Set.of(Property.TZOFFSETFROM, Property.TZOFFSETTO).contains(currentProperty)
-            || declared.equals("UTC-OFFSET"))
-        && Set.of("-0000", "-000000").contains(value))
-      throw new org.busystack.caldav.calendar.CalendarValidationException(
-          org.busystack.caldav.calendar.CalendarValidationException.Reason.INVALID_DATA);
     if (declared.equals("URI")
         || declared.equals("CAL-ADDRESS")
         || Set.of(
@@ -206,22 +203,12 @@ public final class StrictContentHandler extends DefaultContentHandler
         }
       }
       case "FLOAT" -> {
-        for (String item : value.split(",", -1))
+        for (String item : value.split(Property.GEO.equals(currentProperty) ? ";" : ",", -1))
           if (!item.matches("[+-]?[0-9]+(?:\\.[0-9]+)?"))
             throw new IllegalArgumentException("Invalid FLOAT value");
       }
       default -> {
         /* Unknown extension types remain opaque. */
-      }
-    }
-    if (Property.ATTACH.equals(currentProperty)) {
-      boolean binary = "BINARY".equalsIgnoreCase(currentParameters.get(Parameter.VALUE));
-      boolean encoded = "BASE64".equalsIgnoreCase(currentParameters.get(Parameter.ENCODING));
-      if (binary != encoded)
-        throw new IllegalArgumentException("Invalid attachment representation");
-      if (binary) {
-        if (value.length() % 4 != 0) throw new IllegalArgumentException("Invalid binary length");
-        Base64.getDecoder().decode(value);
       }
     }
     super.propertyValue(value);
@@ -253,15 +240,32 @@ public final class StrictContentHandler extends DefaultContentHandler
   public void startComponent(String name) {
     token(name);
     String component = name.toUpperCase(Locale.ROOT);
-    if (components.contains(Component.VJOURNAL)) {
+    if (!components.isEmpty()) {
       boolean permitted =
           switch (components.getFirst()) {
+            case Component.VEVENT, Component.VTODO ->
+                Set.of(Component.VALARM, "PARTICIPANT", "VLOCATION", "VRESOURCE", "VSTATUS")
+                    .contains(component);
             case Component.VJOURNAL ->
                 Set.of("PARTICIPANT", "VLOCATION", "VRESOURCE", "VSTATUS").contains(component);
             case "PARTICIPANT" -> Set.of("VLOCATION", "VRESOURCE", "VSTATUS").contains(component);
+            case Component.VTIMEZONE -> Set.of("STANDARD", "DAYLIGHT").contains(component);
+            // RFC 9074 permits registered and experimental alarm subcomponents, including
+            // VLOCATION.
+            case Component.VALARM ->
+                !Set.of(
+                        "VEVENT",
+                        "VTODO",
+                        "VJOURNAL",
+                        "VFREEBUSY",
+                        "VTIMEZONE",
+                        "STANDARD",
+                        "DAYLIGHT",
+                        "VALARM")
+                    .contains(component);
             default -> false;
           };
-      if (!permitted) throw new IllegalArgumentException("Invalid journal child component");
+      if (!permitted) throw new IllegalArgumentException("Invalid nested calendar component");
     }
     components.push(component);
     super.startComponent(component);
@@ -283,8 +287,18 @@ public final class StrictContentHandler extends DefaultContentHandler
     token(supplied);
     String name = supplied.toUpperCase(Locale.ROOT);
     if (propertyBuilder == null) return;
-    if (SINGLE.contains(name) && currentParameters.containsKey(name))
+    if ((SINGLE.contains(name)
+            || Set.of("DISPLAY", "FEATURE", "MEMBER", "DELEGATED-TO", "DELEGATED-FROM")
+                .contains(name))
+        && currentParameters.containsKey(name))
       throw new QueryException(QueryException.Kind.INVALID_DATA, "Duplicate calendar parameter");
+    if (name.equals("LINKREL")) {
+      String raw = rawValues.getFirst();
+      if (rawValues.size() != 1) throw new IllegalArgumentException("Invalid LINKREL cardinality");
+      if (raw.startsWith("\"")) uri(Rfc6868.value(raw));
+      else if (!raw.matches("[A-Za-z0-9-]+"))
+        throw new IllegalArgumentException("Invalid LINKREL token");
+    }
     currentParameters.put(name, String.join(",", rawValues));
     if (name.equals(Parameter.TZID)
         && getComponentBuilder() != null
@@ -300,6 +314,8 @@ public final class StrictContentHandler extends DefaultContentHandler
                 Parameter.ROLE,
                 Parameter.PARTSTAT,
                 Parameter.RELTYPE,
+                "DISPLAY",
+                "FEATURE",
                 Parameter.VALUE)
             .contains(name)
         && values.stream().anyMatch(value -> !value.matches("[A-Za-z0-9-]+")))
@@ -329,18 +345,17 @@ public final class StrictContentHandler extends DefaultContentHandler
       throw new QueryException(QueryException.Kind.INVALID_DATA, "Invalid RSVP boolean");
     if (name.equals(Parameter.LANGUAGE)) {
       try {
-        for (String value : values) {
-          if (value.isEmpty()) throw new IllformedLocaleException("Empty language tag");
-          // Validate BCP47 syntax through the supported JDK API. Do not replace
-          // the original spelling, grandfathered form or property parameters.
-          new Locale.Builder().setLanguageTag(value);
-        }
+        for (String value : values) org.busystack.caldav.calendar.CalendarLanguage.syntax(value);
       } catch (IllformedLocaleException error) {
         throw new QueryException(QueryException.Kind.INVALID_DATA, "Invalid LANGUAGE tag");
       }
     }
     Parameter parameter;
-    if (name.equals(Parameter.MEMBER)
+    if (name.equals("DISPLAY") || name.equals("FEATURE")) {
+      // The pinned DISPLAY factory only accepts one recognized value. Preserve RFC 7986 lists
+      // and extension tokens as individual parameter values for filtering and projection.
+      parameter = new StructuredParameter(name, values);
+    } else if (name.equals(Parameter.MEMBER)
         || name.equals(Parameter.DELEGATED_FROM)
         || name.equals(Parameter.DELEGATED_TO)) {
       List<URI> addresses = new ArrayList<>();
@@ -390,7 +405,7 @@ public final class StrictContentHandler extends DefaultContentHandler
     }
   }
 
-  private static void uri(String value) {
+  static void uri(String value) {
     try {
       if (new URI(value).isAbsolute()) return;
     } catch (java.net.URISyntaxException invalid) {

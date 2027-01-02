@@ -1,7 +1,7 @@
 package org.busystack.caldav.management;
 
 import jakarta.servlet.http.HttpServletRequest;
-import org.busystack.caldav.security.RecentAuthentication;
+import org.busystack.dav.security.RecentAuthentication;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -11,17 +11,16 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 
 /** Shared presentation only: authorization remains in the domain services. */
 @ControllerAdvice(annotations = Controller.class)
-public class PortalPageAdvice {
+public class PortalPageAdvice implements org.busystack.dav.management.AccountLayout {
   private final ManagementService management;
-  private org.busystack.caldav.security.session.BrowserSession browserSessions;
+  private org.busystack.dav.security.session.BrowserSession browserSessions;
 
   public PortalPageAdvice(ManagementService management) {
     this.management = management;
   }
 
   @org.springframework.beans.factory.annotation.Autowired
-  void configureBrowserSessions(
-      org.busystack.caldav.security.session.BrowserSession browserSessions) {
+  void configureBrowserSessions(org.busystack.dav.security.session.BrowserSession browserSessions) {
     this.browserSessions = browserSessions;
   }
 
@@ -56,9 +55,9 @@ public class PortalPageAdvice {
                 || path.equals("/help/setup");
         model.addAttribute(
             "applicationShell",
-            !authPage && org.busystack.caldav.security.session.BrowserSession.completed(request));
+            !authPage && org.busystack.dav.security.session.BrowserSession.completed(request));
         if (browserSessions != null
-            && org.busystack.caldav.security.session.BrowserSession.completed(request)) {
+            && org.busystack.dav.security.session.BrowserSession.completed(request)) {
           var session = request.getSession(false);
           var overall = browserSessions.overallDeadline(request);
           if (session != null && overall != null) {

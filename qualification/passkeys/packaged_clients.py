@@ -16,7 +16,7 @@ def verify(checkpoint, configuration):
         BUSYSTACK_CLIENT_USER=checkpoint.saved["username"],
         BUSYSTACK_CLIENT_SECRET_FILE=str(secret),
         BUSYSTACK_CLIENT_CA=str(checkpoint.ca),
-        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT="setting omitted; packaged application default",
+        BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT="explicit true client compatibility",
         BUSYSTACK_THUNDERBIRD_BINARY=configuration["thunderbird"],
     )
     results = []
@@ -41,5 +41,6 @@ def verify(checkpoint, configuration):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"applicationImage": configuration["image"],
         "sourceRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkpoint.root, text=True).strip(),
-        "profile": "actual packaged HTTPS server, default sync compatibility; small correctness profiles without performance workload",
+        "profile": "Packaged HTTPS correctness checks without the performance workload",
+        "syncDepthInput": environment["BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT"],
         "clients": results}, indent=2) + "\n")

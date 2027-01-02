@@ -1,0 +1,91 @@
+# Apply after compose.yaml. Separate service certificates are required.
+x-logging: &remote-log
+  driver: syslog
+  options:
+    syslog-address: tcp+tls://${BUSYSTACK_LOG_HOST:?Set a trusted remote collector host and port}
+    syslog-tls-ca-cert: ${BUSYSTACK_LOG_CA:?Set host path to log CA}
+    syslog-tls-cert: ${BUSYSTACK_LOG_CERT:?Set host path to log client certificate}
+    syslog-tls-key: ${BUSYSTACK_LOG_KEY:?Set host path to log client key}
+    syslog-tls-skip-verify: "false"
+    syslog-format: rfc5424micro
+    tag: "busystack-{{.ID}}"
+    mode: blocking
+
+x-database-client: &client
+  SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/busystack?sslmode=verify-full&sslrootcert=/db-client/ca.pem&sslcert=/db-client/client.pem&sslkey=/db-client/client.pk8
+  BUSYSTACK_ALLOW_INSECURE_LOCAL: "false"
+
+services:
+  database:
+    logging: *remote-log
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - ssl_cert_file=/db-server/server.pem
+      - -c
+      - ssl_key_file=/db-server/server.key
+      - -c
+      - ssl_ca_file=/db-server/ca.pem
+      - -c
+      - hba_file=/db-server/database-access.conf
+    volumes:
+      - ${BUSYSTACK_PG_SERVER_DIR:?Set a private database certificate directory}:/db-server:ro
+    healthcheck:
+      test: [CMD, psql, -XAt, -U, busystack, -d, busystack, -c, "SELECT 1"]
+  application:
+    logging: *remote-log
+    environment:
+      <<: *client
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_KEY_STORE: file:/tls/server.p12
+      SERVER_SSL_KEY_STORE_TYPE: PKCS12
+      SERVER_SSL_ENABLED_PROTOCOLS: TLSv1.2,TLSv1.3
+      BUSYSTACK_DAV_DIGEST_ENABLED: ${BUSYSTACK_DAV_DIGEST_ENABLED:-true}
+    volumes:
+      - ${BUSYSTACK_PG_CLIENT_DIR:?Set a private application certificate directory}:/db-client:ro
+      - ${BUSYSTACK_TLS_KEY_STORE:?Set the PKCS12 path}:/tls/server.p12:ro
+      - ${BUSYSTACK_TLS_CA:?Set the PEM trust bundle path}:/tls/ca.pem:ro
+    secrets: !override
+      - source: tls_password
+        target: server.ssl.key-store-password
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          location="$${BUSYSTACK_PUBLIC_BASE_URL#*://}"
+          authority="$${location%%/*}"
+          host="$${authority%%:*}"
+          prefix=""
+          if [[ "$$location" == */* ]]; then prefix="/$${location#*/}"; fi
+          printf 'GET %s/actuator/health/readiness HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$$prefix" "$$authority" |
+            openssl s_client -quiet -connect 127.0.0.1:8080 -servername "$$host" \
+              -verify_return_error -verify_hostname "$$host" -CAfile /tls/ca.pem 2>/dev/null |
+            { IFS= read -r status; [[ "$$status" == *" 200 "* ]]; }
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  initialization:
+    environment:
+      <<: *client
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+    volumes:
+      - ${BUSYSTACK_PG_CLIENT_DIR:?Set a private application certificate directory}:/db-client:ro
+    secrets: !override []
+    logging: !override
+      driver: none
+
+secrets:
+  tls_password:
+    file: ${BUSYSTACK_TLS_PASSWORD_FILE:?Set the private PKCS12 password path}
+
+networks:
+  default:
+    internal: true

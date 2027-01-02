@@ -1,3 +1,5 @@
+import {browserContext,verifyRequestLimits} from './pacing.mjs';
+import {createLegacyTasks,replaceApplication,prepareOrganizationUpgrade,verifyOrganizationUpgrade} from './upgrade.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {qualifyImportProcessInterruption} from './portability-crash.mjs';
 import {qualifyPersonalPortal,qualifyPortalPresentation} from './portal.mjs';
@@ -29,19 +31,23 @@ const browser = await chromium.launch({headless: true});
 console.log('PLAYWRIGHT_VERSION=1.61.1');
 console.log('CHROMIUM_VERSION=' + browser.version());
 try {
-  let context = await browser.newContext();
+  let context = await browserContext(browser);
   let page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   const localAuthenticator = await cdp.send('WebAuthn.addVirtualAuthenticator', {options: {protocol: 'ctap2', transport: 'internal',
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}});
   await navigateAfterEndpointReady(page, base + '/login');
-  await captureWorkflow(page,'sign-in');
+  const upgrade = process.env.BUSYSTACK_UPGRADE_FROM;
+  const legacy = upgrade === '0.1.0';
+  if (!legacy) await captureWorkflow(page,'sign-in');
   assert.equal(await page.locator('meta[name=csrf-token]').count(), 1);
   await page.locator('input[name=username]').fill(process.env.BUSYSTACK_BROWSER_USERNAME);
   await page.locator('input[name=password]').fill(password);
-  await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
-  const passwordSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
+  if (legacy) await Promise.all([page.waitForURL(base + '/'),
+    page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
+  else await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
+  const passwordSession = (await context.cookies()).find(cookie => cookie.name === (upgrade ? 'JSESSIONID' : '__Host-CalDAV'))?.value;
   assert.ok(passwordSession);
   privateValues.push(passwordSession);
   const passwordOnly = await page.evaluate(async path => {
@@ -53,13 +59,33 @@ try {
   }, prefix + '/collections');
   assert.equal(passwordOnly, 403, 'Password alone must not authorize account mutations');
   await page.goto(base + '/security/passkeys');
-  await page.getByRole('button', {name: 'Create passkey', exact: true}).click();
-  await page.locator('#security-status').filter({hasText: 'Passkey saved.'}).waitFor();
-  await verifyPasskey(page,base);
-  const mfaSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
+  await page.getByRole('button', {name: legacy ? 'Register passkey' : 'Create passkey', exact: true}).click();
+  await page.locator('#security-status').filter({hasText: legacy ? 'Passkey registered.' : 'Passkey saved.'}).waitFor();
+  if (legacy) await Promise.all([page.waitForURL(base + '/'),
+    page.getByRole('button', {name:'Verify passkey to complete MFA', exact:true}).click()]);
+  else await verifyPasskey(page,base);
+  const mfaSession = (await context.cookies()).find(cookie => cookie.name === (upgrade ? 'JSESSIONID' : '__Host-CalDAV'))?.value;
   if (mfaSession) privateValues.push(mfaSession);
   assert.ok(mfaSession && mfaSession !== passwordSession, 'Passkey authentication must rotate session ID');
-  await createCollection(page,base,'Browser-qualified tasks','VTODO');
+  if (legacy) await createLegacyTasks(page,base,prefix);
+  else await createCollection(page,base,'Browser-qualified tasks','VTODO');
+  const localKey = enabled => cdp.send('WebAuthn.setAutomaticPresenceSimulation',
+    {authenticatorId: localAuthenticator.authenticatorId, enabled});
+  let retained;
+  if (upgrade && !legacy && process.env.BUSYSTACK_BROWSER_OIDC === 'true') {
+    await localKey(false);
+    retained = await prepareOrganizationUpgrade(browser, base, privateValues, mfaSession);
+    await localKey(true);
+  }
+  if (upgrade) {
+    await replaceApplication({page, base, context, mfaSession, privateValues, waitFor, legacy});
+    if (retained) {
+      await localKey(false);
+      await verifyOrganizationUpgrade(retained, base, privateValues);
+    }
+    console.log('READY_UPGRADE_ACCOUNTS');
+    await waitFor('UPGRADE_ACCOUNTS_VERIFIED');
+  }
   console.log('PASSWORD_PLUS_WEBAUTHN_AND_MUTATION_PASSED');
   const localPortal=await qualifyPersonalPortal(page,base,privateValues,process.env.BUSYSTACK_BROWSER_USERNAME);
   if (process.env.BUSYSTACK_GNOME_ONLY !== 'true') await qualifyPortalPresentation(page,base,localPortal,true);
@@ -80,8 +106,8 @@ try {
   let currentUsername = process.env.BUSYSTACK_BROWSER_USERNAME;
   let collectionName = 'Browser-qualified tasks';
   if (process.env.BUSYSTACK_BROWSER_OIDC === 'true') {
-    await cdp.send('WebAuthn.setAutomaticPresenceSimulation', {authenticatorId: localAuthenticator.authenticatorId, enabled: false});
-    const federated = await newFederatedUser(browser, base, privateValues);
+    await localKey(false);
+    const federated = retained ?? await newFederatedUser(browser, base, privateValues);
     context = federated.context;
     page = federated.page;
     activeCdp = federated.cdp;
@@ -99,13 +125,14 @@ try {
     await qualifyRestoration({page, base, privateValues, administratorPage, username: currentUsername,
       collectionName, cdp: activeCdp, authenticatorId: activeAuthenticatorId, waitFor});
   }
-  const persistentCookie = (await context.cookies()).find(value => value.name === 'JSESSIONID')?.value;
-  if (persistentCookie) privateValues.push(persistentCookie);
+  const persistentCookie = (await context.cookies()).find(value => value.name === '__Host-CalDAV')?.value;
+  assert.ok(persistentCookie, 'The authenticated session must be present before restart');
+  privateValues.push(persistentCookie);
   console.log('READY_RESTART');
   await waitFor('RESTARTED');
   await page.goto(base + '/');
   await page.getByRole('heading', {name: 'Overview'}).waitFor();
-  assert.equal((await context.cookies()).find(value => value.name === 'JSESSIONID')?.value, persistentCookie,
+  assert.equal((await context.cookies()).find(value => value.name === '__Host-CalDAV')?.value, persistentCookie,
     'A persisted browser session must survive the application restart');
   console.log('PERSISTED_BROWSER_SESSION_AFTER_RESTART_PASSED');
   if (process.env.BUSYSTACK_BROWSER_OIDC === 'true') {
@@ -125,15 +152,26 @@ try {
   await verifyPasskey(page,base);
   await openCollection(page,base,collectionName);
   console.log('PERSISTED_PASSKEY_AFTER_RESTART_PASSED');
+  // A paced stylesheet or favicon can otherwise invalidate the session before the
+  // navigation under test. Finish the page and detach it without changing contexts.
+  await page.waitForLoadState('networkidle');
+  const activeCookie = async () => (await context.cookies(base)).find(cookie => cookie.name === '__Host-CalDAV')?.value;
+  const beforeDisable = await activeCookie();
+  assert.ok(beforeDisable, 'Authenticated session missing at disable boundary');
+  privateValues.push(beforeDisable);
+  await page.goto('about:blank');
   console.log('READY_DISABLE');
   await waitFor('DISABLED');
+  assert.ok(await activeCookie() === beforeDisable, 'Session changed before first disabled request');
   const disabled = await page.goto(base + '/');
+  assert.ok(!disabled.request().redirectedFrom(), 'The disabled session must receive a direct denial');
   assert.equal(disabled.status(), 403);
   // Existing sessions and independent passkey authentication must both reject disabled users.
   await page.goto(base + '/login');
   await assertRejectedPasskey(page,base);
   console.log('DISABLED_SESSION_AND_PASSKEY_PASSED');
   }
+  verifyRequestLimits();
 } catch (error) {
   let diagnostic = String(error.stack || error);
   for (const value of privateValues) diagnostic = diagnostic.replaceAll(value, '[redacted]');

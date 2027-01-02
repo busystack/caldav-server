@@ -5,11 +5,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.UUID;
 import org.busystack.caldav.calendar.CalendarInterchange;
+import org.busystack.caldav.calendar.CalendarMedia;
+import org.busystack.dav.management.FormValidation;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
@@ -52,15 +55,39 @@ public class PortabilityController {
 
   @PostMapping("/portability/preview")
   String preview(
-      Authentication auth, @RequestParam UUID destination, @RequestParam MultipartFile file)
+      Authentication auth,
+      @RequestParam UUID destination,
+      @RequestParam MultipartFile file,
+      MultipartHttpServletRequest request)
       throws IOException {
-    if (file.isEmpty())
+    String name = file.getOriginalFilename();
+    // A client path never becomes a local path. The extension is only the first check,
+    // followed by strict decoding, iCalendar validation and a separate confirmation.
+    if (file.isEmpty()
+        || name == null
+        || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".ics")
+        || name.codePoints().anyMatch(Character::isISOControl)
+        || request.getMultiFileMap().size() != 1
+        || request.getFiles("file").size() != 1
+        || request.getParameterMap().values().stream().anyMatch(values -> values.length != 1))
       throw FormValidation.field("file", "Choose an iCalendar file to validate and preview.");
-    if (file.getSize() > CalendarInterchange.MAX_FILE_BYTES)
+    long expectedLength = file.getSize();
+    if (expectedLength > CalendarInterchange.MAX_FILE_BYTES)
       throw new org.busystack.caldav.storage.StoreException(
           org.busystack.caldav.storage.StoreException.Kind.LIMIT);
+    // Browsers may use application/octet-stream. A text/calendar part makes explicit
+    // promises about the stream. Validate those before making a preview available.
+    var media = CalendarMedia.UNDECLARED;
+    String type = file.getContentType();
+    if (type != null && type.split(";", 2)[0].trim().equalsIgnoreCase("text/calendar")) {
+      try {
+        media = CalendarMedia.parse(type);
+      } catch (IllegalArgumentException ex) {
+        throw FormValidation.field("file", "The calendar media type is invalid.");
+      }
+    }
     try (var input = file.getInputStream()) {
-      var report = portability.preview(auth, destination, input);
+      var report = portability.preview(auth, destination, input, expectedLength, media);
       return "redirect:/portability/import/" + report.token();
     }
   }

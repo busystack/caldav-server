@@ -36,6 +36,9 @@ class Checkpoint:
             'X-RESTORE-PRESERVED;X-ORIGIN=independent:opaque client data\r\nEND:VTODO\r\nEND:VCALENDAR\r\n').encode()
 
     def request(self, path, method='GET', headers=None, body=None):
+        # Space correctness probes below the proxy budget, including on fast CI runners.
+        # A 429 still fails the original assertion. The capacity workload runs independently.
+        time.sleep(0.04)
         request = urllib.request.Request(self.base + path, method=method, headers=headers or {}, data=body)
         try:
             response = tls.opener(self.ca, NoRedirect).open(request, timeout=20)
@@ -50,9 +53,9 @@ class Checkpoint:
         request = XML.Element('{DAV:}sync-collection')
         XML.SubElement(request, '{DAV:}sync-token').text = token
         XML.SubElement(request, '{DAV:}sync-level').text = '1'
-        XML.SubElement(XML.SubElement(request, '{DAV:}prop'), '{DAV:}getetag')
         if limit is not None:
             XML.SubElement(XML.SubElement(request, '{DAV:}limit'), '{DAV:}nresults').text = str(limit)
+        XML.SubElement(XML.SubElement(request, '{DAV:}prop'), '{DAV:}getetag')
         return self.request(path or self.collection_path, 'REPORT',
             {'Authorization': 'Basic ' + encoded, 'Content-Type': 'application/xml', 'Depth': '0'}, XML.tostring(request))
 
@@ -208,7 +211,7 @@ class Checkpoint:
                 if tag == 'form': self.in_logout = False
         logout = urllib.parse.urlsplit(self.base).path.rstrip('/') + '/logout'
         username = self.saved['username']
-        status, _, body = self.request('/', headers={'Cookie':'JSESSIONID='+self.saved['snapshotCookie']})
+        status, _, body = self.request('/', headers={'Cookie':'__Host-CalDAV='+self.saved['snapshotCookie']})
         page = AccountPage()
         page.feed(body.decode('utf-8'))
         assert status == 200 and page.identity and page.logout and page.csrf, 'Snapshot browser session must identify its authenticated account and protected logout form at backup'
@@ -329,7 +332,7 @@ class Checkpoint:
 
     def verify(self):
         current = json.loads(self.exchange.read_text())
-        status,_,_=self.request('/', headers={'Cookie':'JSESSIONID='+self.saved['snapshotCookie']})
+        status,_,_=self.request('/', headers={'Cookie':'__Host-CalDAV='+self.saved['snapshotCookie']})
         assert status in (302,303,401,403), 'The actual session valid at backup must not revive after restoration'
         assert self.request(self.resource_path, headers={'Authorization': 'Basic ' + self.saved['encoded']})[0] == 401
         assert time.time() * 1000 < self.saved['grant']['accessExpiresAt'], 'Restore access-token proof exceeded natural expiry; rerun with fresh credentials'

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -42,6 +43,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Resolve the pinned common candidate in a clean Maven cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-common.sh
       - name: Install the exact pinned Temurin JDK
         run: bash scripts/install-ci-jdk.sh
       - name: Install pinned independent CalDAV client test dependencies
@@ -58,10 +63,42 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress clean verify
           ./mvnw --batch-mode --no-transfer-progress -f investigation/protocol/pom.xml -s investigation/protocol/settings.xml test
           ./mvnw --batch-mode --no-transfer-progress -f investigation/oauth/pom.xml test
+      - name: Check the resolved common POM and JAR
+        run: |
+          # Compare the actual executable with the isolated stage, including origin metadata.
+          common=org/busystack/dav-server-common/0.1.0
+          library=dav-server-common-0.1.0.jar
+          grep -Fx "$library>busystack-stage=" "$BUSYSTACK_DAV_CACHE/$common/_remote.repositories"
+          grep -Fx "dav-server-common-0.1.0.pom>busystack-stage=" "$BUSYSTACK_DAV_CACHE/$common/_remote.repositories"
+          unzip -p target/caldav-server-*.jar "BOOT-INF/lib/$library" | cmp - "$BUSYSTACK_DAV_STAGE/$common/$library"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          for suite in ('surefire', 'failsafe'):
+              reports = list(Path(f'target/{suite}-reports').glob('TEST-*.xml'))
+              results = [ET.parse(report).getroot() for report in reports]
+              count = sum(int(result.attrib['tests']) for result in results)
+              if not count or any(int(result.attrib[key]) for result in results
+                                  for key in ('failures', 'errors', 'skipped')):
+                  raise SystemExit(f'Incomplete {suite} verification')
+              print(f'{suite} passed {count} tests')
+          PYTHON
+          cd "$BUSYSTACK_DAV_CACHE"
+          sha256sum --check <<'EXPECTED'
+          fc5be2cdffc86e1eb6fc56019084c85a19b70b330e378cf302949fd421d4806a  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
+          EXPECTED
       - name: Resolve qualified Maven identity
         id: identity
         run: echo "jar=$(python3 scripts/release_version.py --source-sha "$GITHUB_SHA" --format jar)" >> "$GITHUB_OUTPUT"
+      - name: Bind packaged libraries and loader classes to the supplemental inventory
+        run: |
+          checks="$BUSYSTACK_DAV_STAGE/checks"
+          (cd "$checks" && sha256sum -c SHA256SUMS)
+          python3 "$checks/packaged-inventory.py" target/caldav-server-*.jar
+          python3 "$checks/check-advisories.py" --sbom target/packaged.cdx.json
       - name: Build deployable container
+        id: image
         run: |
           jar=$(python3 scripts/release_version.py --source-sha "$GITHUB_SHA" --format jar)
           python3 scripts/build-image.py --image busystack-caldav:ci --jar "target/$jar"
@@ -71,28 +108,33 @@ jobs:
         run: |
           python3 -m unittest discover -s qualification/distribution -p 'test_*.py'
           python3 scripts/verify-distribution.py --image busystack-caldav:ci
-      - name: Scan final container OS packages with a pinned scanner and current database
-        run: python3 scripts/check-container-advisories.py --image busystack-caldav:ci
       - name: Verify packaged startup, restart, and database recovery
         run: python3 scripts/verify-operations.py --image busystack-caldav:ci | tee target/operations-qualification.txt
       - name: Verify qualification refresh and private snapshot bookkeeping
         run: python3 -m unittest discover -s qualification/passkeys -p 'test_*.py'
       - name: Build isolated browser qualification image
         run: docker build --tag busystack-passkey-browser:qualification qualification/passkeys
+      - name: Carry live MFA sessions and DAV data through historical executable replacement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-browser-upgrades.sh busystack-caldav:ci | tee target/upgrades-qualification.txt
       - name: Verify browser WebAuthn and MFA over trusted test TLS
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --groups | tee target/browser-qualification.txt
-      - name: Verify explicit strict synchronization override over real HTTPS
+      - name: Verify strict installation defaults over real HTTPS
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --groups --strict-sync-depth | tee target/strict-browser-qualification.txt
       - name: Verify HTTPS reverse proxy with preserved servlet path
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --proxy --groups | tee target/proxy-qualification.txt
       - name: Build disposable real Keycloak browser fixture
-        run: docker build --tag busystack-keycloak-browser:26.8.1 qualification/keycloak
+        run: docker build --tag busystack-keycloak-browser:26.8.4 qualification/keycloak
       - name: Verify cross-site organization login and local passkey MFA
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --oidc --groups | tee target/oidc-browser-qualification.txt
       - name: Verify HTTPS local account recovery after restoring an older database
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --proxy --groups --restore --clients | tee target/https-restore-qualification.txt
       - name: Verify HTTPS federated recovery against the same real upstream provider
         run: python3 qualification/passkeys/run.py --application-image busystack-caldav:ci --oidc --groups --restore | tee target/oidc-restore-qualification.txt
+      - name: Scan final container OS packages with a pinned scanner and current database
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: python3 scripts/check-container-advisories.py --image busystack-caldav:ci
       - name: Retain exact tested publication candidate only after successful qualification
         run: python3 scripts/release-candidate.py --output target/release-candidate --image busystack-caldav:ci
       - name: Upload successful candidate separately from failure evidence
@@ -113,6 +155,8 @@ jobs:
             target/surefire-reports/
             target/failsafe-reports/
             target/classes/META-INF/sbom/application.cdx.json
+            target/runtime-inventory.json
+            target/packaged.cdx.json
             target/${{ steps.identity.outputs.jar }}
             target/*.cdx.json
             target/*-qualification.txt
@@ -132,12 +176,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Resolve the pinned common candidate in a clean Maven cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-common.sh
       - name: Install the exact pinned Temurin JDK
         run: bash scripts/install-ci-jdk.sh
       - name: Generate runtime inventory and verify advisory gate failure behavior
         run: |
           ./mvnw --batch-mode --no-transfer-progress -DskipTests package
           python3 -m unittest discover -s qualification/security -p 'test_*.py'
+      - name: Show pending formatter changes after a rejected build
+        if: failure()
+        run: |
+          ./mvnw -B -ntp spotless:apply
+          git diff --no-color -U0 -- src/main/java src/test/java
       - name: Verify known-vulnerable package is detected
         run: |
           if python3 scripts/check-advisories.py --sbom qualification/security/positive-control.cdx.json --output target/osv-positive-control.json; then
@@ -157,6 +210,11 @@ jobs:
           PY
       - name: Check runtime dependencies against current OSV advisories
         run: python3 scripts/check-advisories.py
+      - name: Compare the packaged dependencies with new downloads from Maven Central
+        if: always() && hashFiles('target/*.jar') != ''
+        run: python3 scripts/review-runtime-lock.py
+      - name: Rehearse V19 identity adoption with isolated executable classpaths
+        run: bash scripts/verify-identity-upgrade.sh
       - name: Additional NVD audit when feed credential is configured
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}

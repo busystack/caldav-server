@@ -1,5 +1,7 @@
+import {browserContext} from './pacing.mjs';
 import {verifyPasskey,assertRejectedPasskey} from './authentication.mjs';
 import {createCollection} from './portal-helpers.mjs';
+import {navigateAfterEndpointReady} from './navigation.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
@@ -16,7 +18,7 @@ export function accountLocation(url, base) {
 export async function organizationPrimary(page, base, privateValues, requirePasswordForm = false) {
   const password = readFileSync(process.env.BUSYSTACK_UPSTREAM_PASSWORD_FILE, 'utf8').trimEnd();
   privateValues.push(password);
-  await page.goto(base + '/login');
+  await navigateAfterEndpointReady(page, base + '/login');
   const failedRequests = [];
   const recordFailure = request => {
     if (!request.isNavigationRequest()) return;
@@ -58,7 +60,9 @@ export async function organizationPrimary(page, base, privateValues, requirePass
   await page.waitForURL(url => accountLocation(url, base));
   await dashboard.waitFor();
   assert.ok(await page.locator('form[action$="/logout"]').count(),'Provider login retains authenticated logout and CSRF');
-  const cookie = (await page.context().cookies()).find(value => value.name === 'JSESSIONID');
+  const cookies = await page.context().cookies(base + '/');
+  const cookie = cookies.find(value => value.name === '__Host-CalDAV')
+    ?? (process.env.BUSYSTACK_UPGRADE_FROM && cookies.find(value => value.name === 'JSESSIONID'));
   assert.ok(cookie && cookie.secure && cookie.httpOnly && cookie.sameSite === 'Lax', 'Cross-site OIDC callback must retain a protected Lax session');
 }
 
@@ -80,7 +84,7 @@ export async function primaryCannotMutate(page, base) {
 }
 
 export async function newFederatedUser(browser, base, privateValues) {
-  const context = await browser.newContext();
+  const context = await browserContext(browser);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');

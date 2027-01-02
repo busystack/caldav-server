@@ -63,6 +63,77 @@ public final class CalendarContent {
     return component != null && COLLECTION_COMPONENTS.contains(component);
   }
 
+  /** Apply admission rules only to new writes, including server-side copies. */
+  public static Parsed forStorage(byte[] bytes, String supportedComponent) {
+    var parsed = parse(bytes, supportedComponent);
+    for (var property : parsed.calendar().getProperties())
+      CalendarLanguage.checkAdmission(property);
+    for (var component : parsed.calendar().getComponents()) validateStoredLinks(component);
+    for (var task : parsed.calendar().getComponents(Component.VTODO))
+      for (var property : task.getProperties("TASK-MODE"))
+        if (!"CLIENT".equalsIgnoreCase(property.getValue()))
+          throw new CalendarValidationException(
+              CalendarValidationException.Reason.UNSUPPORTED_TASK_MODE);
+    return parsed;
+  }
+
+  // Apply these input rules on publication, including server-side copies. Preserve access
+  // to historical objects that used unqualified links or a general URI as a delegate.
+  private static void validateStoredLinks(Component component) {
+    for (var property : component.getProperties()) {
+      CalendarLanguage.checkAdmission(property);
+      // RFC 5545 §3.2.18. The calendar user may use a different address scheme.
+      var delegate = property.getParameter("SENT-BY");
+      if (delegate.isPresent()
+          && !delegate.get().getValue().regionMatches(true, 0, "mailto:", 0, 7))
+        throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+      if (property.getName().equals(Property.ATTENDEE)) {
+        // RFC 5545 §3.2.12 and RFC 10051 §9.1. The known values are context
+        // dependent. Future and experimental participation tokens remain valid.
+        String status = parameter(property, "PARTSTAT", "NEEDS-ACTION");
+        boolean allowed =
+            switch (status) {
+              case "COMPLETED", "IN-PROCESS", "FAILED" ->
+                  component.getName().equals(Component.VTODO);
+              case "TENTATIVE", "DELEGATED" -> !component.getName().equals(Component.VJOURNAL);
+              default -> true;
+            };
+        if (!allowed)
+          throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+      }
+      if (property.getName().equals(Property.RELATED_TO)) {
+        // RFC 9253 §9.1 retains the default PARENT relationship and UID value.
+        // Explicit temporal and extension relations can instead name a URI.
+        String relation = parameter(property, "RELTYPE", "PARENT");
+        String type = parameter(property, "VALUE", "UID");
+        if (Set.of("PARENT", "SIBLING", "CHILD").contains(relation) && !type.equals("UID")
+            || type.equals("UID") && missingTarget(property))
+          throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+      }
+      if (property.getName().equals("LINK")) {
+        // RFC 9253 §§6.1, 7. LINKREL has no default. XML references require an anchor.
+        String type = parameter(property, "VALUE", "");
+        if (property.getParameter("LINKREL").isEmpty()
+            || type.equals("XML-REFERENCE") && !XmlReference.valid(property.getValue())
+            || type.equals("UID") && missingTarget(property))
+          throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+      }
+    }
+    if (component instanceof net.fortuna.ical4j.model.ComponentContainer<?> container)
+      for (var child : container.getComponents()) validateStoredLinks(child);
+  }
+
+  private static String parameter(Property property, String name, String fallback) {
+    return property
+        .getParameter(name)
+        .map(p -> p.getValue().toUpperCase(java.util.Locale.ROOT))
+        .orElse(fallback);
+  }
+
+  private static boolean missingTarget(Property property) {
+    return property.getValue() == null || property.getValue().isBlank();
+  }
+
   public static Parsed parse(byte[] bytes, String supportedComponent) {
     if (bytes.length == 0 || bytes.length > MAX_BYTES)
       throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);

@@ -706,7 +706,11 @@ class GuideIntegrityTest(unittest.TestCase):
         version = versions.resolve(ROOT)
         files['docs/GETTING_STARTED.md'] = files['docs/GETTING_STARTED.md'].replace(b'@VERSION@', version.encode())
         receipt = versions.receipt_path(version)
-        files[receipt] = (ROOT / receipt).read_bytes()
+        # This guide-link test needs a target at the current version path, but
+        # release qualification has not necessarily produced that record yet.
+        # Keep the fixture self-contained rather than treating old evidence as
+        # a new version's qualification result.
+        files[receipt] = b'{}\n'
         bundle.validate_guide(files)
         without_guide = files.copy()
         without_guide.pop('docs/GETTING_STARTED.md')

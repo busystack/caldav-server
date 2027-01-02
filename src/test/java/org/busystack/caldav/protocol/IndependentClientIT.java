@@ -9,8 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
-import org.busystack.caldav.account.AccountService;
 import org.busystack.caldav.testing.TestTls;
+import org.busystack.dav.account.AccountService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,7 +20,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
+    properties = {
+      "busystack.dav.allow-sync-depth-one=true",
+      "busystack.dav.repair-local-observance-until=true"
+    })
 @org.springframework.test.annotation.DirtiesContext(
     classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @Testcontainers
@@ -51,8 +56,7 @@ class IndependentClientIT {
   @Test
   void independentPythonCalendarAndTaskClientUsesActualHttpsPostgresqlServer() throws Exception {
     assertThat(System.getenv("BUSYSTACK_DAV_ALLOW_SYNC_DEPTH_ONE"))
-        .as(
-            "Independent clients must qualify the unmodified default, without an environment override")
+        .as("Independent clients use the explicit test profile without an environment override")
         .isNull();
     assertThat(System.getProperty("busystack.dav.allow-sync-depth-one")).isNull();
     var id =
@@ -78,7 +82,7 @@ class IndependentClientIT {
       builder.environment().put("BUSYSTACK_CLIENT_USER", credential.username());
       builder
           .environment()
-          .put("BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT", "setting omitted; application default");
+          .put("BUSYSTACK_CLIENT_SYNC_DEPTH_INPUT", "explicit true client compatibility");
       builder.environment().put("BUSYSTACK_CLIENT_SECRET_FILE", secret.toString());
       builder
           .environment()
@@ -128,7 +132,7 @@ class IndependentClientIT {
                       java.util.List.of(
                           new org.springframework.security.core.authority.SimpleGrantedAuthority(
                               "ROLE_USER"),
-                          org.busystack.caldav.security.session.SessionSecurity.authority(
+                          org.busystack.dav.security.session.SessionSecurity.authority(
                               account.securityEpoch()),
                           org.springframework.security.core.authority.FactorGrantedAuthority
                               .fromAuthority(
