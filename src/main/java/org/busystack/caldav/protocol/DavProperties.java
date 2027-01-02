@@ -91,13 +91,14 @@ final class DavProperties {
     int count = (prop != null ? 1 : 0) + (all != null ? 1 : 0) + (names != null ? 1 : 0);
     if (count > 1
         || propfind && count == 0
-        || include != null
-            && (all == null || children(root, DAV, "include", "allprop").getFirst() != all))
+        || prop != null && !scalarText(prop).isBlank()
+        || include != null && (all == null || !scalarText(include).isBlank()))
       throw new DavException(400, null);
     Map<QName, Element> selection = new LinkedHashMap<>();
     if (prop != null)
       for (Element p : children(prop)) {
-        if (selection.put(name(p), p) != null) throw new DavException(400, null);
+        if (propfind && !scalarText(p).isBlank() || selection.put(name(p), p) != null)
+          throw new DavException(400, null);
       }
     if (include != null) for (Element p : children(include)) selection.put(name(p), p);
     Context context =

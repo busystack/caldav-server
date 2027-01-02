@@ -44,6 +44,12 @@ final class DavPrincipalReports {
       // Validate every clause even if there are no principals in the selected scope.
       var searches = children(root, DAV, "property-search");
       if (searches.isEmpty()) throw new DavException(400, null);
+      var commands =
+          children(root, DAV, "property-search", "prop", "apply-to-principal-collection-set");
+      Element apply = child(root, DAV, "apply-to-principal-collection-set");
+      if (!commands.subList(0, searches.size()).equals(searches)
+          || apply != null && (commands.getLast() != apply || !scalarText(apply).isBlank()))
+        throw new DavException(400, null);
       List<String> terms = new ArrayList<>();
       boolean searchable = true;
       for (Element search : searches) {
@@ -53,11 +59,12 @@ final class DavPrincipalReports {
             || !is(clause.getLast(), DAV, "match")) throw new DavException(400, null);
         var names = children(clause.getFirst());
         String match = scalarText(clause.getLast());
-        if (names.isEmpty() || match.length() > 8192) throw new DavException(400, null);
+        if (names.isEmpty() || !scalarText(clause.getFirst()).isBlank() || match.length() > 8192)
+          throw new DavException(400, null);
         searchable &= names.stream().allMatch(p -> is(p, DAV, "displayname"));
         terms.add(match.toLowerCase(Locale.ROOT));
       }
-      boolean collectionSet = child(root, DAV, "apply-to-principal-collection-set") != null;
+      boolean collectionSet = apply != null;
       if (!collectionSet && !node.collection()) throw new DavException(403, d("supported-report"));
       if (searchable) {
         for (var principal : store.principals(actor)) {
@@ -72,6 +79,7 @@ final class DavPrincipalReports {
       }
     } else if (is(root, DAV, "acl-principal-prop-set")) {
       requireDepthZero(request);
+      if (children(root).isEmpty()) throw new DavException(400, null);
       if (!properties.privileges(actor, node).contains(d("read-acl")))
         throw new DavException(
             403,
@@ -90,7 +98,10 @@ final class DavPrincipalReports {
       requireDepthZero(request);
       Element self = child(root, DAV, "self"),
           principalProperty = child(root, DAV, "principal-property");
-      if ((self == null) == (principalProperty == null)) throw new DavException(400, null);
+      if ((self == null) == (principalProperty == null)
+          || self != null && !scalarText(self).isBlank()
+          || is(children(root, DAV, "self", "principal-property", "prop").getFirst(), DAV, "prop"))
+        throw new DavException(400, null);
       boolean group =
           node.kind() == DavNode.Kind.PRINCIPAL && store.principal(actor, node.principal()).group();
       if (!node.collection() && !(self != null && group))

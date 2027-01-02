@@ -720,18 +720,13 @@ final class DavController {
       if (!principals.add(id)) throw new DavException(403, d("no-ace-conflict"));
       Set<QName> grants = new LinkedHashSet<>();
       var privileges = children(required(ace, DAV, "grant"), DAV, "privilege");
-      if (privileges.isEmpty()) throw new DavException(400, null);
+      if (privileges.isEmpty() || children(ace, DAV, "principal", "grant").getFirst() != principal)
+        throw new DavException(400, null);
       for (Element privilege : privileges) {
         // A privilege's ANY child is its requested QName, including unknown privileges.
-        // Siblings outside the known model are extensions unless no known QName exists.
         List<Element> names = children(privilege);
-        List<Element> recognized =
-            names.stream()
-                .filter(value -> DavPrivileges.find(node.kind(), name(value)) != null)
-                .toList();
-        if (recognized.size() > 1 || recognized.isEmpty() && names.size() != 1)
-          throw new DavException(400, null);
-        grants.add(name(recognized.isEmpty() ? names.getFirst() : recognized.getFirst()));
+        if (names.size() != 1) throw new DavException(400, null);
+        grants.add(name(names.getFirst()));
       }
       members.add(
           new DavStore.Member(

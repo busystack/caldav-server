@@ -1118,11 +1118,18 @@ class DavHttpIT {
     for (String invalid :
         List.of(
             "<X:ignored><D:propname/></X:ignored>",
-            "<D:include/><D:allprop/>",
+            "<D:include/>",
+            "<D:include>unexpected<D:displayname/></D:include><D:allprop/>",
+            "<D:prop><![CDATA[unexpected]]><D:displayname/></D:prop>",
+            "<D:prop><D:displayname>value</D:displayname></D:prop>",
             "<D:propname/><D:allprop/>")) {
       assertThat(send("PROPFIND", home, find.formatted(invalid), "Depth", "0").statusCode())
           .isEqualTo(400);
     }
+    String reordered = "<D:include><D:owner/></D:include><X:hint/><D:allprop/>";
+    var included = send("PROPFIND", home, find.formatted(reordered), "Depth", "0");
+    assertThat(included.statusCode()).isEqualTo(207);
+    assertThat(propertyStatus(included, DavXml.DAV, "owner")).isEqualTo(200);
     String search =
         "<D:principal-property-search xmlns:D='DAV:' xmlns:X='urn:ext'><D:property-search>%s</D:property-search></D:principal-property-search>";
     String prop = "<D:prop><D:displayname/></D:prop>";
@@ -1143,7 +1150,43 @@ class DavHttpIT {
       assertThat(valid.statusCode()).isEqualTo(207);
       assertThat(principalReportHrefs(valid)).hasSize(scope.equals(home) ? 0 : 1);
     }
+    String clause = "<D:property-search>" + prop + match + "</D:property-search>";
+    String apply = "<D:apply-to-principal-collection-set/>";
+    String reportSearch = search.replace("<D:property-search>%s</D:property-search>", "%s");
+    for (String invalid :
+        List.of(
+            reportSearch.formatted(prop + clause),
+            reportSearch.formatted(clause + prop + clause),
+            reportSearch.formatted(apply + clause),
+            reportSearch.formatted(clause + apply + prop),
+            reportSearch.formatted(
+                clause
+                    + "<D:apply-to-principal-collection-set>yes</D:apply-to-principal-collection-set>"),
+            "<D:principal-match xmlns:D='DAV:'><D:self>yes</D:self></D:principal-match>",
+            "<D:principal-match xmlns:D='DAV:'>" + prop + "<D:self/></D:principal-match>",
+            "<D:acl-principal-prop-set xmlns:D='DAV:'/>")) {
+      assertThat(send("REPORT", home, invalid, "Depth", "0").statusCode()).isEqualTo(400);
+    }
+    var selected =
+        send(
+            "REPORT",
+            home,
+            reportSearch.formatted(clause + "<X:hint><D:prop/></X:hint>" + clause + prop + apply),
+            "Depth",
+            "0");
+    assertThat(selected.statusCode()).isEqualTo(207);
+    assertThat(principalReportHrefs(selected)).hasSize(1);
     String calendar = create("selector", "VEVENT");
+    String grant = "<D:privilege><D:read/></D:privilege>";
+    String read = aclGrant(bob, grant);
+    String misplaced =
+        read.replace("<D:grant>" + grant + "</D:grant>", "")
+            .replace("<D:ace>", "<D:ace><D:grant>" + grant + "</D:grant>");
+    String token = currentCollectionToken(calendar);
+    for (String invalid : List.of(misplaced, read.replace("<D:read/>", "<D:read/><X:write/>"))) {
+      assertThat(send("ACL", calendar, aclBody(invalid)).statusCode()).isEqualTo(400);
+      assertThat(currentCollectionToken(calendar)).isEqualTo(token);
+    }
     String report = query("<C:comp-filter name='VEVENT'/>");
     for (String invalid :
         List.of(
