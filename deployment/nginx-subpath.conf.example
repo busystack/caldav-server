@@ -1,5 +1,9 @@
 server {
     listen 443 ssl;
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Content-Type-Options;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
     server_name calendar.example.org; # OPERATOR: replace domain and supply DNS
     ssl_certificate /etc/ssl/caldav/fullchain.pem; # OPERATOR: trusted chain
     ssl_certificate_key /etc/ssl/caldav/privkey.pem; # OPERATOR: protect private key
@@ -11,6 +15,7 @@ server {
     proxy_read_timeout 120s;
     proxy_set_header Host calendar.example.org;
     proxy_set_header Forwarded "";
+    proxy_set_header X-BusyStack-Client-IP $remote_addr;
     proxy_set_header X-Forwarded-Host "";
     proxy_set_header X-Forwarded-Proto "";
     # Set both public URL and issuer to https://calendar.example.org/calendar
