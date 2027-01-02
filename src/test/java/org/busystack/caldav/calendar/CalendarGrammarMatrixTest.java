@@ -36,6 +36,47 @@ class CalendarGrammarMatrixTest {
   }
 
   @Test
+  void sentByDelegationUsesMailtoWithoutNarrowingTheCalendarUserAddress() {
+    for (String component : OBJECTS) {
+      for (String field : List.of("ORGANIZER", "ATTENDEE")) {
+        String address = ":urn:uuid:d1b5b78f-1337-49e7-bef9-9f402ef4fb19";
+        accept(component, field + ";SENT-BY=\"mailto:delegate@example.org\"" + address);
+        accept(component, field + ";SENT-BY=\"MAILTO:delegate@example.org\"" + address);
+        String historical = field + ";SENT-BY=\"https://example.org/delegate\"" + address;
+        reject(component, historical);
+        reject(
+            component,
+            field + ";SENT-BY=\"urn:uuid:45bb3ad0-7a67-48d3-a301-86ba6b9ed014\"" + address);
+        assertThat(CalendarContent.parse(sample(component, historical), component).uid())
+            .isEqualTo("retained");
+      }
+    }
+  }
+
+  @Test
+  void xmlReferenceLinksRequireAnXPointerFragmentWithoutDereferencing() {
+    String link = "LINK;VALUE=XML-REFERENCE;LINKREL=about:https://example.invalid/document.xml";
+    for (String anchor :
+        List.of(
+            "#part-1",
+            "#xpointer(/document/item)",
+            "#element(/1/2)",
+            "#xmlns(ns=urn:demo)%20xpointer(//ns:item)",
+            "#xpointer(item%5E(%5E))")) accept("VEVENT", link + anchor);
+    for (String anchor :
+        List.of(
+            "",
+            "#",
+            "#/item",
+            "#2name",
+            "#xpointer(/item",
+            "#xpointer(item))",
+            "#element(foo%5Ex)",
+            "#ns::scheme(path)")) reject("VEVENT", link + anchor);
+    assertThat(CalendarContent.parse(sample("VEVENT", link), "VEVENT").uid()).isEqualTo("retained");
+  }
+
+  @Test
   void propertyPlacementAndTypeAlternativesFollowTheComponentGrammar() {
     for (String kind : OBJECTS) {
       for (String valid :

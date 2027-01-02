@@ -63,7 +63,7 @@ public final class CalendarContent {
     return component != null && COLLECTION_COMPONENTS.contains(component);
   }
 
-  /** Apply task-mode negotiation only to new writes, including server-side copies. */
+  /** Apply admission rules only to new writes, including server-side copies. */
   public static Parsed forStorage(byte[] bytes, String supportedComponent) {
     var parsed = parse(bytes, supportedComponent);
     for (var component : parsed.calendar().getComponents()) validateStoredLinks(component);
@@ -75,12 +75,25 @@ public final class CalendarContent {
     return parsed;
   }
 
-  // RFC 9253 §6.1 has no default relation. Preserve access to already stored LINKs
-  // but do not admit a new or copied object whose relationship is indeterminate.
+  // Apply these input rules on publication, including server-side copies. Preserve access
+  // to historical objects that used unqualified links or a general URI as a delegate.
   private static void validateStoredLinks(Component component) {
-    for (var property : component.getProperties("LINK"))
-      if (property.getParameter("LINKREL").isEmpty())
+    for (var property : component.getProperties()) {
+      // RFC 5545 §3.2.18. The calendar user may use a different address scheme.
+      var delegate = property.getParameter("SENT-BY");
+      if (delegate.isPresent()
+          && !delegate.get().getValue().regionMatches(true, 0, "mailto:", 0, 7))
         throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+      if (!property.getName().equals("LINK")) continue;
+      // RFC 9253 §§6.1, 7. LINKREL has no default. XML references require an anchor.
+      if (property.getParameter("LINKREL").isEmpty()
+          || property
+                  .getParameter("VALUE")
+                  .filter(type -> type.getValue().equalsIgnoreCase("XML-REFERENCE"))
+                  .isPresent()
+              && !XmlReference.valid(property.getValue()))
+        throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+    }
     if (component instanceof net.fortuna.ical4j.model.ComponentContainer<?> container)
       for (var child : container.getComponents()) validateStoredLinks(child);
   }
