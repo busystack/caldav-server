@@ -46,8 +46,8 @@
     },
     "dav-server-common-0.1.0.jar": {
       "sha256": "fc5be2cdffc86e1eb6fc56019084c85a19b70b330e378cf302949fd421d4806a",
-      "url": "https://github.com/busystack/dav-server-common/actions/artifacts/18450117030",
-      "source": "2418747d41d95cbb6f8ec84960d68a56e4644b94"
+      "url": "https://github.com/busystack/dav-server-common/actions/artifacts/18453810386",
+      "source": "7287aa4d85770344f384f1c10321a006a55c1a68"
     },
     "flyway-core-12.4.0.jar": {
       "sha256": "c3f93df1f3e0c9d14652adb5ade97401f2ede503859ac693c2af5c06e2797799",
