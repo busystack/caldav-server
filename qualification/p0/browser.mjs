@@ -39,12 +39,12 @@ async function enroll(page) {
   await page.getByRole('heading',{name:'Passkey saved',exact:true}).waitFor();
 }
 async function verify(page) {
-  const cookie=(await page.context().cookies()).find(c=>c.name==='JSESSIONID').value;
+  const cookie=(await page.context().cookies()).find(c=>c.name==='__Host-CalDAV').value;
   await Promise.all([
     page.waitForURL(url => !url.pathname.endsWith('/auth/continue') && !url.pathname.endsWith('/login')),
     page.getByRole('button',{name:'Verify and continue',exact:true}).click()
   ]);
-  check(cookie!==(await page.context().cookies()).find(c=>c.name==='JSESSIONID').value,'Session rotates after passkey assertion');
+  check(cookie!==(await page.context().cookies()).find(c=>c.name==='__Host-CalDAV').value,'Session rotates after passkey assertion');
 }
 async function mutate(page,path,values) {
   return page.evaluate(async ({path,values})=>{
@@ -280,6 +280,6 @@ try {
 } catch(error) {
   let diagnostic=String(error.stack||error);
   for(const value of privateValues)diagnostic=diagnostic.replaceAll(value,'[redacted]');
-  diagnostic=diagnostic.replace(/JSESSIONID=[^;\s'"]+/g,'JSESSIONID=[redacted]');
+  diagnostic=diagnostic.replace(/__Host-CalDAV=[^;\s'"]+/g,'__Host-CalDAV=[redacted]');
   console.error('P0_BROWSER_FAILED '+diagnostic);process.exitCode=1;
 } finally {await browser.close();}

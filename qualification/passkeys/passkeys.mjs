@@ -46,7 +46,7 @@ try {
   if (legacy) await Promise.all([page.waitForURL(base + '/'),
     page.getByRole('button', {name: 'Verify password', exact: true}).click()]);
   else await Promise.all([page.waitForURL(url => url.pathname === new URL(base).pathname.replace(/\/$/,'') + '/auth/continue'), page.getByRole('button', {name: 'Sign in', exact: true}).click()]);
-  const passwordSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
+  const passwordSession = (await context.cookies()).find(cookie => cookie.name === (upgrade ? 'JSESSIONID' : '__Host-CalDAV'))?.value;
   assert.ok(passwordSession);
   privateValues.push(passwordSession);
   const passwordOnly = await page.evaluate(async path => {
@@ -63,7 +63,7 @@ try {
   if (legacy) await Promise.all([page.waitForURL(base + '/'),
     page.getByRole('button', {name:'Verify passkey to complete MFA', exact:true}).click()]);
   else await verifyPasskey(page,base);
-  const mfaSession = (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
+  const mfaSession = (await context.cookies()).find(cookie => cookie.name === (upgrade ? 'JSESSIONID' : '__Host-CalDAV'))?.value;
   if (mfaSession) privateValues.push(mfaSession);
   assert.ok(mfaSession && mfaSession !== passwordSession, 'Passkey authentication must rotate session ID');
   if (legacy) await createLegacyTasks(page,base,prefix);
@@ -108,13 +108,13 @@ try {
     await qualifyRestoration({page, base, privateValues, administratorPage, username: currentUsername,
       collectionName, cdp: activeCdp, authenticatorId: activeAuthenticatorId, waitFor});
   }
-  const persistentCookie = (await context.cookies()).find(value => value.name === 'JSESSIONID')?.value;
+  const persistentCookie = (await context.cookies()).find(value => value.name === '__Host-CalDAV')?.value;
   if (persistentCookie) privateValues.push(persistentCookie);
   console.log('READY_RESTART');
   await waitFor('RESTARTED');
   await page.goto(base + '/');
   await page.getByRole('heading', {name: 'Overview'}).waitFor();
-  assert.equal((await context.cookies()).find(value => value.name === 'JSESSIONID')?.value, persistentCookie,
+  assert.equal((await context.cookies()).find(value => value.name === '__Host-CalDAV')?.value, persistentCookie,
     'A persisted browser session must survive the application restart');
   console.log('PERSISTED_BROWSER_SESSION_AFTER_RESTART_PASSED');
   if (process.env.BUSYSTACK_BROWSER_OIDC === 'true') {

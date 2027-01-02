@@ -139,7 +139,7 @@ class AccountSecurityWorkflowsIT {
     String csrf = csrf(browser, "/login");
     String before =
         cookies.getCookieStore().getCookies().stream()
-            .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+            .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
             .findFirst()
             .orElseThrow()
             .getValue();
@@ -157,7 +157,7 @@ class AccountSecurityWorkflowsIT {
     assertThat(loggedIn.statusCode()).isEqualTo(302);
     String after =
         cookies.getCookieStore().getCookies().stream()
-            .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+            .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
             .findFirst()
             .orElseThrow()
             .getValue();
@@ -184,7 +184,8 @@ class AccountSecurityWorkflowsIT {
     assertThat(loggedIn.headers().allValues("Set-Cookie"))
         .anySatisfy(
             cookie ->
-                assertThat(cookie).contains("JSESSIONID=", "Secure", "HttpOnly", "SameSite=Lax"));
+                assertThat(cookie)
+                    .contains("__Host-CalDAV=", "Path=/", "Secure", "HttpOnly", "SameSite=Lax"));
   }
 
   @Test
@@ -194,7 +195,7 @@ class AccountSecurityWorkflowsIT {
     String csrf = csrf(browser, "/login");
     String oldCookie =
         cookies.getCookieStore().getCookies().stream()
-            .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+            .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
             .findFirst()
             .orElseThrow()
             .getValue();
@@ -442,7 +443,20 @@ class AccountSecurityWorkflowsIT {
     var dav =
         accounts.issueDavCredential(owner, "Password fixture", Instant.now().plusSeconds(3600));
     recovery.issue(before, "127.0.0.1");
-    passwords.change(before, "a replacement password for testing", "127.0.0.1");
+    String priorHash = accounts.find(owner).passwordHash();
+    assertThatThrownBy(
+            () ->
+                passwords.change(
+                    before,
+                    "wrong local password",
+                    "a replacement password for testing",
+                    "127.0.0.1"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(accounts.find(owner).passwordHash()).isEqualTo(priorHash);
+    assertThat(accounts.verifyDav("session-owner", dav.secret())).isTrue();
+    assertThat(repository.findById(session)).isNotNull();
+    passwords.change(
+        before, "correct horse battery staple", "a replacement password for testing", "127.0.0.1");
     assertThat(
             encoder.matches(
                 "a replacement password for testing", accounts.find(owner).passwordHash()))
@@ -467,9 +481,18 @@ class AccountSecurityWorkflowsIT {
     assertThatThrownBy(
             () ->
                 passwords.change(
-                    auth(owner, false), "a replacement password for testing", "127.0.0.1"))
+                    auth(owner, false),
+                    "correct horse battery staple",
+                    "a replacement password for testing",
+                    "127.0.0.1"))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> passwords.change(auth(owner, true), "界".repeat(25), "127.0.0.1"))
+    assertThatThrownBy(
+            () ->
+                passwords.change(
+                    auth(owner, true),
+                    "correct horse battery staple",
+                    "界".repeat(257),
+                    "127.0.0.1"))
         .isInstanceOf(IllegalArgumentException.class);
     jdbc.update(
         "INSERT INTO external_identities(issuer,subject,account_id,source,last_verified_at) VALUES ('https://issuer.invalid','subject',?,'LINKED',now())",
@@ -477,7 +500,10 @@ class AccountSecurityWorkflowsIT {
     assertThatThrownBy(
             () ->
                 passwords.change(
-                    auth(owner, true), "a replacement password for testing", "127.0.0.1"))
+                    auth(owner, true),
+                    "correct horse battery staple",
+                    "a replacement password for testing",
+                    "127.0.0.1"))
         .isInstanceOf(AccessDeniedException.class);
   }
 
@@ -493,7 +519,11 @@ class AccountSecurityWorkflowsIT {
     assertThat(epoch(owner)).isEqualTo(epoch);
     assertThat(accounts.find(owner).passwordHash()).isEqualTo(stronger);
     UserDetails stale = user(owner);
-    passwords.change(auth(owner, true), "a replacement password for testing", "127.0.0.1");
+    passwords.change(
+        auth(owner, true),
+        "correct horse battery staple",
+        "a replacement password for testing",
+        "127.0.0.1");
     assertThatThrownBy(
             () -> passwords.updatePassword(stale, encoder.encode("correct horse battery staple")))
         .isInstanceOf(CredentialsExpiredException.class);
@@ -504,7 +534,7 @@ class AccountSecurityWorkflowsIT {
   }
 
   @Test
-  void actualDaoLoginUpgradesBcryptWorkFactorWithoutRotatingEpoch() throws Exception {
+  void actualDaoLoginUpgradesBcryptToVersionedVerifierWithoutRotatingEpoch() throws Exception {
     jdbc.update(
         "UPDATE accounts SET password_hash=? WHERE id=?",
         new BCryptPasswordEncoder(10).encode("correct horse battery staple"),
@@ -525,7 +555,7 @@ class AccountSecurityWorkflowsIT {
                         csrf))
                 .statusCode())
         .isEqualTo(302);
-    assertThat(accounts.find(owner).passwordHash()).startsWith("$2a$12$");
+    assertThat(accounts.find(owner).passwordHash()).startsWith("{pbkdf2-sha256-600k}");
     assertThat(epoch(owner)).isEqualTo(epoch);
     assertThat(get(browser, "/security/sessions").statusCode()).isEqualTo(302);
   }
@@ -813,7 +843,7 @@ class AccountSecurityWorkflowsIT {
         URI.create(base()),
         Map.of(
             "Set-Cookie",
-            List.of("JSESSIONID=" + encoded + "; Path=/; Secure; HttpOnly; SameSite=Lax")));
+            List.of("__Host-CalDAV=" + encoded + "; Path=/; Secure; HttpOnly; SameSite=Lax")));
     return browser(cookies);
   }
 

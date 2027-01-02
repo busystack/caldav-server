@@ -569,7 +569,7 @@ class KeycloakOidcIT {
         URI.create(BASE),
         Map.of(
             "Set-Cookie",
-            List.of("JSESSIONID=" + encoded + "; Path=/; Secure; HttpOnly; SameSite=Lax")));
+            List.of("__Host-CalDAV=" + encoded + "; Path=/; Secure; HttpOnly; SameSite=Lax")));
     return HttpClient.newBuilder()
         .cookieHandler(cookies)
         .sslContext(TestTls.instance().context())
@@ -581,7 +581,7 @@ class KeycloakOidcIT {
   private String sessionId(HttpClient browser) {
     var manager = (CookieManager) browser.cookieHandler().orElseThrow();
     return manager.getCookieStore().getCookies().stream()
-        .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+        .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
         .map(
             cookie ->
                 new String(Base64.getDecoder().decode(cookie.getValue()), StandardCharsets.UTF_8))

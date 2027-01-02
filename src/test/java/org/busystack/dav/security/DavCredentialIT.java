@@ -64,7 +64,7 @@ class DavCredentialIT {
 
   @Test
   void issuanceUsesRandomTokenVerifierWhileHumanPasswordsStayAdaptiveAndRevocationIsImmediate() {
-    assertThat(accounts.find(account).passwordHash()).startsWith("$2");
+    assertThat(accounts.find(account).passwordHash()).startsWith("{pbkdf2-sha256-600k}");
     assertThat(stored())
         .startsWith(DavSecretVerifier.PREFIX)
         .doesNotContain(issued.secret().substring(37));
@@ -76,7 +76,9 @@ class DavCredentialIT {
 
   @Test
   void validLegacyBcryptCredentialUpgradesOnlyItsVerifier() {
-    String legacy = passwords.encode(issued.secret().substring(37));
+    String legacy =
+        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12)
+            .encode(issued.secret().substring(37));
     jdbc.update("UPDATE dav_credentials SET verifier=? WHERE id=?", legacy, issued.id());
     assertThat(accounts.verifyDav("dav-user", issued.id() + "." + "x".repeat(43))).isFalse();
     assertThat(stored()).isEqualTo(legacy);
@@ -87,7 +89,9 @@ class DavCredentialIT {
 
   @Test
   void revocationDuringLegacyVerificationCannotBeUndoneByVerifierUpgrade() throws Exception {
-    String secret = issued.secret().substring(37), legacy = passwords.encode(secret);
+    String secret = issued.secret().substring(37),
+        legacy =
+            new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12).encode(secret);
     jdbc.update("UPDATE dav_credentials SET verifier=? WHERE id=?", legacy, issued.id());
     var verified = new CountDownLatch(1);
     var proceed = new CountDownLatch(1);

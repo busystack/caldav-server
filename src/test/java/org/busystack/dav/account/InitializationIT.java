@@ -163,7 +163,7 @@ class InitializationIT {
     String code = setup.issueCode();
     assertThat(setup.initialize(code, "bad user", "short", "different"))
         .containsKeys("username", "password", "confirmation");
-    assertThat(setup.initialize(code, "admin", "é".repeat(37), "é".repeat(37)))
+    assertThat(setup.initialize(code, "admin", "é".repeat(257), "é".repeat(257)))
         .containsKey("password");
     assertThat(setup.available()).isTrue();
     assertThat(setup.initialize(code, "admin", PASSWORD, PASSWORD)).isEmpty();

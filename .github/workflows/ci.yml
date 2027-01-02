@@ -85,12 +85,18 @@ jobs:
           PYTHON
           cd "$BUSYSTACK_DAV_CACHE"
           sha256sum --check <<'EXPECTED'
-          83eeff8bfa9019a5b8068f6e01947e91418730f9c091ca69c1c776b0c84f38ae  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
+          2a58baaa20baf40b72aa46055559d73192a5a30c4df7d660235207e29cfb3c03  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.jar
           3afd8f29bff976a00bc9d429814308dfa0e5dcf5a6a07cc9b4c6f1bb21e0e3c1  org/busystack/dav-server-common/0.1.0/dav-server-common-0.1.0.pom
           EXPECTED
       - name: Resolve qualified Maven identity
         id: identity
         run: echo "jar=$(python3 scripts/release_version.py --source-sha "$GITHUB_SHA" --format jar)" >> "$GITHUB_OUTPUT"
+      - name: Bind packaged libraries and loader classes to the supplemental inventory
+        run: |
+          checks="$BUSYSTACK_DAV_STAGE/checks"
+          (cd "$checks" && sha256sum -c SHA256SUMS)
+          python3 "$checks/packaged-inventory.py" target/caldav-server-*.jar
+          python3 "$checks/check-advisories.py" --sbom target/packaged.cdx.json
       - name: Build deployable container
         id: image
         run: |
@@ -149,6 +155,8 @@ jobs:
             target/surefire-reports/
             target/failsafe-reports/
             target/classes/META-INF/sbom/application.cdx.json
+            target/runtime-inventory.json
+            target/packaged.cdx.json
             target/${{ steps.identity.outputs.jar }}
             target/*.cdx.json
             target/*-qualification.txt

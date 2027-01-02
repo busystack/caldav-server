@@ -208,7 +208,7 @@ class Checkpoint:
                 if tag == 'form': self.in_logout = False
         logout = urllib.parse.urlsplit(self.base).path.rstrip('/') + '/logout'
         username = self.saved['username']
-        status, _, body = self.request('/', headers={'Cookie':'JSESSIONID='+self.saved['snapshotCookie']})
+        status, _, body = self.request('/', headers={'Cookie':'__Host-CalDAV='+self.saved['snapshotCookie']})
         page = AccountPage()
         page.feed(body.decode('utf-8'))
         assert status == 200 and page.identity and page.logout and page.csrf, 'Snapshot browser session must identify its authenticated account and protected logout form at backup'
@@ -329,7 +329,7 @@ class Checkpoint:
 
     def verify(self):
         current = json.loads(self.exchange.read_text())
-        status,_,_=self.request('/', headers={'Cookie':'JSESSIONID='+self.saved['snapshotCookie']})
+        status,_,_=self.request('/', headers={'Cookie':'__Host-CalDAV='+self.saved['snapshotCookie']})
         assert status in (302,303,401,403), 'The actual session valid at backup must not revive after restoration'
         assert self.request(self.resource_path, headers={'Authorization': 'Basic ' + self.saved['encoded']})[0] == 401
         assert time.time() * 1000 < self.saved['grant']['accessExpiresAt'], 'Restore access-token proof exceeded natural expiry; rerun with fresh credentials'

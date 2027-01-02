@@ -14,10 +14,12 @@ contains an Apache-2.0 license; the maintainer resolved the published POM mismat
 [JDBC customization interface](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 for concurrent attribute creation.
 
-The `JSESSIONID` cookie is Secure and HttpOnly, with SameSite=Lax. Lax permits the
+The `__Host-CalDAV` cookie uses path `/` on a dedicated host and is Secure and HttpOnly, with SameSite=Lax. Lax permits the
 safe top-level redirect back from an upstream OIDC provider. Cookie-authenticated
 mutations still require CSRF tokens; relaxing SameSite does not remove that
 protection. Sessions expire after thirty minutes of inactivity or eight hours since completed sign-in. The Stay signed in action extends idle time only. Recent primary and passkey factors expire for sensitive actions after ten minutes. A completed session refers to the verified active key and captured account epoch.
+
+Accounts allow any number of independent concurrent browser sessions. A new session does not evict an existing one. Review and end unused sessions. The application rotates an authenticated historical CalDAV session on its first use, preserving its existing epoch and deadlines. The replacement identifier uses 26 independently generated random bytes. After offline page clearing, reconnect and verify sign-out.
 
 `/security/sessions` lists creation, last-access and expiration times, and marks
 the current browser. It does not reveal session bearer values. Ending a session
@@ -63,13 +65,16 @@ operation documented in [operations](operations.md); the public server offers on
 ## Password changes and upgrades
 
 Local users change their password at `/security/password` after recent MFA.
-Passwords need at least fourteen characters and at most seventy-two UTF-8 bytes.
-The configured verifier is BCrypt with cost 12. Password changes atomically rotate
+Supply the current password, then enter and confirm 14 to 256 Unicode characters.
+The offline check rejects common breached values and obvious variants of BusyStack,
+CalDAV, CardDAV, WebDAV, admin, administrator and Keycloak. Only screening folds
+case and punctuation. The verifier uses the original value with PBKDF2-HMAC-SHA256,
+600,000 iterations and a fresh 16-byte salt. Password changes atomically rotate
 the account security generation, invalidate sessions, revoke DAV/OAuth access and
 recovery codes, and retain registered passkeys. An externally managed account's
 password must be changed at its identity provider.
 
-Spring's `UserDetailsPasswordService` hook upgrades weaker BCrypt work factors
+Spring's `UserDetailsPasswordService` hook upgrades legacy BCrypt verifiers
 after successful verification. An upgrade of the same password keeps the account
 generation. The update compares the loaded hash and captured generation against
 current database state, so a delayed upgrade cannot overwrite a concurrent

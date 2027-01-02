@@ -199,7 +199,7 @@ to the local help page.
 Enter the code, username, password and confirmation on the same setup page.
 Usernames use 1–64 ASCII letters, digits, dots, underscores or hyphens and must
 start with a letter or digit. Passwords need at least 14 Unicode characters and
-at most 72 UTF-8 bytes. A password manager can fill the fields. If the entries
+at most 256 Unicode characters. Avoid common passwords and service names. A password manager can fill the fields. If the entries
 differ, correct them in the form. After server validation errors, enter any
 required code and password again.
 

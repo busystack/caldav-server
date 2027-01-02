@@ -106,10 +106,10 @@ document.querySelectorAll('[data-password-policy]').forEach(form => {
   form.addEventListener('submit', event => {
     clear();
     let message;
-    if ([...password.value].length < 14 || new TextEncoder().encode(password.value).length > 72
+    if ([...password.value].length < 14 || [...password.value].length > 256
         || /[\uD800-\uDFFF]/u.test(password.value)) {
       invalidField = password;
-      message = 'Use at least 14 Unicode characters and at most 72 UTF-8 bytes.';
+      message = 'Use 14 to 256 Unicode characters. Avoid common or service-related passwords.';
     } else if (confirmation && confirmation.value !== password.value) {
       invalidField = confirmation;
       message = 'Enter the same password in both fields.';
@@ -174,6 +174,41 @@ document.querySelectorAll('[data-resource-color]').forEach(form => {
   });
 });
 
+// Clear account pages even if the final network request cannot complete.
+// A local clear never claims that the server has completed a sign-out.
+const signOut = document.querySelector('form[action$="/logout"]');
+const signOutChannel = signOut && typeof BroadcastChannel === 'function'
+  ? new BroadcastChannel('busystack-session-' + signOut.action) : null;
+function clearAccountPage() {
+  const explanation = document.createElement('p');
+  explanation.textContent = 'This page was cleared. Reconnect to check your session or sign out.';
+  const check = document.createElement('a');
+  check.textContent = 'Check account access';
+  check.href = new URL('./', signOut.action).href;
+  document.title = 'BusyStack';
+  document.head.querySelectorAll('meta[name^="csrf-"]').forEach(node => node.remove());
+  document.body.replaceChildren(explanation, check);
+}
+if (signOut) {
+  signOut.addEventListener('submit', event => {
+    if (event.defaultPrevented) return;
+    signOutChannel?.postMessage('clear');
+    // Let native submission capture the form and its CSRF field first.
+    setTimeout(clearAccountPage, 0);
+  });
+  signOutChannel?.addEventListener('message', event => {
+    if (event.data === 'clear') clearAccountPage();
+  });
+  window.addEventListener('busystack-session-ended', clearAccountPage);
+  window.addEventListener('pagehide', () => {
+    signOutChannel?.close();
+    clearAccountPage();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && !oneTimeReturn) location.replace(new URL('./', signOut.action));
+  });
+}
+
 const sessionWarning = document.querySelector('[data-session-warning]');
 if (sessionWarning) {
   const stay = sessionWarning.querySelector('[data-session-stay]');
@@ -185,6 +220,7 @@ if (sessionWarning) {
   const update = () => {
     clearTimeout(timer);
     const remaining = Math.min(idle, overall) - (Date.now() + offset);
+    if (remaining <= 0 && signOut) { clearAccountPage(); return; }
     sessionWarning.hidden = remaining > 120000;
     if (remaining > 120000) {
       timer = setTimeout(update, remaining - 120000);
@@ -203,6 +239,10 @@ if (sessionWarning) {
         method: 'POST', cache: 'no-store', credentials: 'same-origin',
         headers: {'X-CSRF-TOKEN': sessionWarning.dataset.csrf, 'Accept': 'application/json'}
       });
+      if (signOut && (response.redirected || [401, 403].includes(response.status))) {
+        clearAccountPage();
+        return;
+      }
       if (!response.ok || response.redirected) throw new Error();
       const deadlines = await response.json();
       idle = deadlines.idleDeadline;

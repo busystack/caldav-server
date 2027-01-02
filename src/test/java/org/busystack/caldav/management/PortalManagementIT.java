@@ -2452,7 +2452,7 @@ class PortalManagementIT {
   private static String sessionId(HttpClient browser) {
     var cookies = (java.net.CookieManager) browser.cookieHandler().orElseThrow();
     return cookies.getCookieStore().getCookies().stream()
-        .filter(cookie -> cookie.getName().equals("JSESSIONID"))
+        .filter(cookie -> cookie.getName().equals("__Host-CalDAV"))
         .map(
             cookie ->
                 new String(Base64.getDecoder().decode(cookie.getValue()), StandardCharsets.UTF_8))

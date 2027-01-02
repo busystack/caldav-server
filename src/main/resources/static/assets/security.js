@@ -26,6 +26,7 @@
       'session-ended': 'Your session was invalidated. Sign in again to check current account access.',
       'registration-rejected': 'The server rejected this registration. Check your account status, then try again.'
     };
+    if (state === 'session-ended') window.dispatchEvent(new Event('busystack-session-ended'));
     if (state) throw new Error(messages[state] || 'Check your account status before continuing.');
     if (response.redirected || response.headers.get('Content-Type')?.includes('text/html') && response.ok)
       throw new Error('Your session changed or expired. Sign in again to continue.');

@@ -30,7 +30,7 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   const credential = await issueDavCredential(page, base, privateValues, 'Recovery snapshot device', username);
   const grant = await qualifyOAuth(page, base, privateValues, administratorPage,
     {clientId: 'browser-native-restore-qualification', clientName: 'Browser Native Restore', retainGrant: true});
-  const oldCookie = (await page.context().cookies()).find(value => value.name === 'JSESSIONID')?.value;
+  const oldCookie = (await page.context().cookies()).find(value => value.name === '__Host-CalDAV')?.value;
   if (oldCookie) privateValues.push(oldCookie);
   assert.ok(oldCookie, 'A live authenticated snapshot session is required');
   const initial = {username, collection, readerUsername, writerUsername, credential: credential.credential, encoded: credential.encoded, grant, snapshotCookie: oldCookie};
@@ -66,7 +66,7 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   }
   await page.goto(base + '/login');
   await verifyPasskey(page,base);
-  assert.notEqual((await page.context().cookies()).find(value => value.name === 'JSESSIONID')?.value, oldCookie);
+  assert.notEqual((await page.context().cookies()).find(value => value.name === '__Host-CalDAV')?.value, oldCookie);
   console.log('HTTPS_RECOVERY_RECENT_PRIMARY_AND_WEBAUTHN_REAUTHENTICATION_PASSED');
   await page.goto(base + '/security/credentials');
   const device = page.locator('tbody tr').filter({hasText: 'Recovery snapshot device'});
@@ -81,13 +81,13 @@ export async function qualifyRestoration({page, base, privateValues, administrat
   console.log('READY_RESTORE_APPLY');
   await waitFor('RESTORED');
   // Replay the exact cookie proven live at backup, separately from the later reauthenticated browser.
-  const replayedSession = await call(base, '/', {headers: {Cookie: 'JSESSIONID=' + oldCookie}});
+  const replayedSession = await call(base, '/', {headers: {Cookie: '__Host-CalDAV=' + oldCookie}});
   assert.ok([302, 303, 401, 403].includes(replayedSession.status), 'The snapshot session must not revive after restore');
   console.log('HTTPS_RECOVERY_SNAPSHOT_SESSION_COOKIE_REPLAY_REJECTED');
   // Restored session rows and factors cannot revive a browser which authenticated before backup.
   await page.goto(base + '/');
   await page.waitForURL(url => url.pathname === prefix + '/login');
-  assert.notEqual((await page.context().cookies()).find(value => value.name === 'JSESSIONID')?.value, oldCookie);
+  assert.notEqual((await page.context().cookies()).find(value => value.name === '__Host-CalDAV')?.value, oldCookie);
   await assertRejectedPasskey(page,base);
   await cdp.send('WebAuthn.clearCredentials', {authenticatorId});
   await page.goto(base + '/login');

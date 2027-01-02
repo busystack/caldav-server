@@ -68,9 +68,12 @@ export async function replaceApplication({page, base, context, mfaSession, priva
   await waitFor('UPGRADED');
   const first = await page.goto(base + '/');
   assert.equal(first.status(), 200);
-  const sessionId = async () => (await context.cookies()).find(cookie => cookie.name === 'JSESSIONID')?.value;
+  const sessionId = async () => (await context.cookies()).find(cookie => cookie.name === '__Host-CalDAV')?.value;
   const current = await sessionId();
-  assert.ok(current && current === mfaSession, 'The original browser session must survive replacement');
+  assert.ok(current && current !== mfaSession, 'Rotate the pre-upgrade session identifier without losing its authentication');
+  assert.equal((await context.cookies(base)).some(cookie => cookie.name === 'JSESSIONID'), false);
+  const stale = await call(base, '/', {headers: {Cookie: 'JSESSIONID=' + mfaSession}});
+  assert.ok([302, 303, 401, 403].includes(stale.status), 'The old session identifier must no longer authenticate');
   if (legacy) {
     // 0.1.0 has no assertion-key proof. Preserve primary authentication but never manufacture proof.
     assert.equal(new URL(page.url()).pathname, new URL(base + '/auth/continue').pathname);

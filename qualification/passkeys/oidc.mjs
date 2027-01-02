@@ -58,7 +58,9 @@ export async function organizationPrimary(page, base, privateValues, requirePass
   await page.waitForURL(url => accountLocation(url, base));
   await dashboard.waitFor();
   assert.ok(await page.locator('form[action$="/logout"]').count(),'Provider login retains authenticated logout and CSRF');
-  const cookie = (await page.context().cookies()).find(value => value.name === 'JSESSIONID');
+  const cookies = await page.context().cookies(base);
+  const cookie = cookies.find(value => value.name === '__Host-CalDAV')
+    ?? (process.env.BUSYSTACK_UPGRADE_FROM && cookies.find(value => value.name === 'JSESSIONID'));
   assert.ok(cookie && cookie.secure && cookie.httpOnly && cookie.sameSite === 'Lax', 'Cross-site OIDC callback must retain a protected Lax session');
 }
 
