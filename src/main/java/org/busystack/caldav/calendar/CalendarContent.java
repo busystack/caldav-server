@@ -66,12 +66,23 @@ public final class CalendarContent {
   /** Apply task-mode negotiation only to new writes, including server-side copies. */
   public static Parsed forStorage(byte[] bytes, String supportedComponent) {
     var parsed = parse(bytes, supportedComponent);
+    for (var component : parsed.calendar().getComponents()) validateStoredLinks(component);
     for (var task : parsed.calendar().getComponents(Component.VTODO))
       for (var property : task.getProperties("TASK-MODE"))
         if (!"CLIENT".equalsIgnoreCase(property.getValue()))
           throw new CalendarValidationException(
               CalendarValidationException.Reason.UNSUPPORTED_TASK_MODE);
     return parsed;
+  }
+
+  // RFC 9253 §6.1 has no default relation. Preserve access to already stored LINKs
+  // but do not admit a new or copied object whose relationship is indeterminate.
+  private static void validateStoredLinks(Component component) {
+    for (var property : component.getProperties("LINK"))
+      if (property.getParameter("LINKREL").isEmpty())
+        throw new CalendarValidationException(CalendarValidationException.Reason.INVALID_DATA);
+    if (component instanceof net.fortuna.ical4j.model.ComponentContainer<?> container)
+      for (var child : container.getComponents()) validateStoredLinks(child);
   }
 
   public static Parsed parse(byte[] bytes, String supportedComponent) {

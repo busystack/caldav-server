@@ -285,9 +285,15 @@ class ObservanceUntilRepairTest {
             .replace(
                 "END:VTODO",
                 "STATUS:NEEDS-ACTION\r\nPERCENT-COMPLETE:25\r\nX-TASK:kept\r\nEND:VTODO");
-    var accepted = admission.admit(bytes(input), "VTODO");
+    // The captured event also has a VEVENT-only TRANSP. Repairing UNTIL must
+    // never allow it on a VTODO, or silently discard an unknown extension.
+    assertThatThrownBy(() -> admission.admit(bytes(input), "VTODO"))
+        .isInstanceOf(CalendarValidationException.class);
+    var accepted =
+        admission.admit(bytes(input.replace("TRANSP:OPAQUE", "X-TRANSP:OPAQUE")), "VTODO");
     assertThat(accepted.repairedRules()).isEqualTo(6);
-    assertThat(text(accepted.content())).contains("X-TASK:kept", "PERCENT-COMPLETE:25");
+    assertThat(text(accepted.content()))
+        .contains("X-TASK:kept", "PERCENT-COMPLETE:25", "X-TRANSP:OPAQUE");
     assertThat(CalendarSemanticsTest.point(accepted.parsed(), "VTODO", "2026-11-09T17:30:00Z"))
         .isTrue();
     assertThat(CalendarSemanticsTest.point(accepted.parsed(), "VTODO", "2026-11-09T18:30:00Z"))

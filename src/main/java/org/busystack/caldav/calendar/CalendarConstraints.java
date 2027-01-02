@@ -21,6 +21,9 @@ public final class CalendarConstraints {
   }
 
   static void validate(net.fortuna.ical4j.model.Calendar calendar, Map<Property, String> lexical) {
+    for (String name :
+        List.of("UID", "LAST-MODIFIED", "URL", "REFRESH-INTERVAL", "SOURCE", "COLOR"))
+      if (calendar.getProperties(name).size() > 1) invalid();
     for (Component component : calendar.getComponents()) validate(component, null, lexical);
   }
 
@@ -36,6 +39,12 @@ public final class CalendarConstraints {
     boolean task = component.getName().equals(Component.VTODO);
     boolean journal = component.getName().equals(Component.VJOURNAL);
     if (journal) JournalConstraints.validate(component, start);
+    if (event || task || journal) {
+      for (var child : ((ComponentContainer<?>) component).getComponents())
+        if (Set.of("PARTICIPANT", "VLOCATION", "VRESOURCE").contains(child.getName()))
+          validateNested(child);
+      if (component.getProperties("COLOR").size() > 1) invalid();
+    }
     if (event && start == null) invalid(); // METHOD is prohibited for stored calendar objects.
     if (event || task) {
       Temporal end = TemporalSupport.date(component, event ? Property.DTEND : Property.DUE);
@@ -51,8 +60,8 @@ public final class CalendarConstraints {
           sameLocalForm(start, value);
           if (compare(start, value) >= 0) invalid();
         }
-      if (duration != null) {
-        String value = lexical.getOrDefault(duration, duration.getValue());
+      for (var memberDuration : component.getProperties(Property.DURATION)) {
+        String value = lexical.getOrDefault(memberDuration, memberDuration.getValue());
         positiveDuration(value);
         if (start instanceof LocalDate && value.toUpperCase(Locale.ROOT).contains("T")) invalid();
       }
@@ -139,6 +148,8 @@ public final class CalendarConstraints {
         if (component.getProperties(name).size() > 1) invalid();
     if (component.getName().equals("VSTATUS")) {
       if (parent == null
+          || !Set.of("VTODO", "VEVENT", "VJOURNAL", "PARTICIPANT", "VFREEBUSY")
+              .contains(parent.getName())
           || parent.getProperties(Property.STATUS).size() != 1
           || component.getProperties(Property.STATUS).size() != 1) invalid();
       for (String name :
@@ -196,6 +207,20 @@ public final class CalendarConstraints {
     if (alarm.getProperties(Property.ACTION).size() != 1
         || alarm.getProperties(Property.TRIGGER).size() != 1
         || alarm.getProperties(Property.ACKNOWLEDGED).size() > 1) invalid();
+    if (alarm.getProperties("UID").size() > 1 || alarm.getProperties("PROXIMITY").size() > 1)
+      invalid();
+    String proximity =
+        alarm.getProperty("PROXIMITY").map(Property::getValue).orElse("").toUpperCase(Locale.ROOT);
+    if (alarm.getProperty("PROXIMITY").isPresent() && !proximity.matches("[A-Z0-9-]+")) invalid();
+    int locations = 0;
+    if (alarm instanceof ComponentContainer<?> children)
+      for (var child : children.getComponents())
+        if (child.getName().equals("VLOCATION")) {
+          if (proximity.isEmpty()) invalid();
+          validateNested(child);
+          locations++;
+        }
+    if (Set.of("ARRIVE", "DEPART").contains(proximity) && locations == 0) invalid();
     String action = alarm.getRequiredProperty(Property.ACTION).getValue().toUpperCase(Locale.ROOT);
     if (!action.matches("[A-Z0-9-]+")) invalid();
     if (action.equals("DISPLAY") || action.equals("EMAIL"))
@@ -203,7 +228,13 @@ public final class CalendarConstraints {
     if (action.equals("EMAIL")
         && (alarm.getProperties(Property.SUMMARY).size() != 1
             || alarm.getProperties(Property.ATTENDEE).isEmpty())) invalid();
-    if (action.equals("AUDIO") && alarm.getProperties(Property.ATTACH).size() > 1) invalid();
+    if (action.equals("AUDIO")
+        && (alarm.getProperties(Property.ATTACH).size() > 1
+            || alarm.getProperty(Property.DESCRIPTION).isPresent())) invalid();
+    if (action.equals("DISPLAY") && alarm.getProperty(Property.ATTACH).isPresent()) invalid();
+    if (Set.of("DISPLAY", "AUDIO").contains(action)
+        && (alarm.getProperty(Property.ATTENDEE).isPresent()
+            || alarm.getProperty(Property.SUMMARY).isPresent())) invalid();
     Property duration = alarm.getProperty(Property.DURATION).orElse(null);
     Property repeat = alarm.getProperty(Property.REPEAT).orElse(null);
     if (alarm.getProperties(Property.DURATION).size() > 1
@@ -268,6 +299,42 @@ public final class CalendarConstraints {
         || value instanceof ZonedDateTime zoned
             && zoned.getOffset().equals(ZoneOffset.UTC)
             && zoned.getZone() instanceof ZoneOffset;
+  }
+
+  private static void validateNested(Component child) {
+    // RFC 10051 §12.1 defines VSTATUS without a UID. CalendarConstraints validates it.
+    if (child.getName().equals("VSTATUS")) return;
+    if (child.getProperties(Property.UID).size() != 1
+        || child.getRequiredProperty(Property.UID).getValue().isBlank()) invalid();
+    boolean participant = child.getName().equals("PARTICIPANT");
+    if (participant && child.getProperties("PARTICIPANT-TYPE").size() != 1) invalid();
+    Set<String> singleton =
+        switch (child.getName()) {
+          case "PARTICIPANT" ->
+              Set.of(
+                  "CALENDAR-ADDRESS",
+                  Property.CREATED,
+                  Property.DESCRIPTION,
+                  Property.DTSTAMP,
+                  Property.GEO,
+                  Property.LAST_MODIFIED,
+                  Property.PRIORITY,
+                  Property.SEQUENCE,
+                  Property.STATUS,
+                  Property.SUMMARY,
+                  Property.URL);
+          case "VLOCATION" -> Set.of(Property.DESCRIPTION, Property.GEO, "LOCATION-TYPE", "NAME");
+          case "VRESOURCE" -> Set.of(Property.DESCRIPTION, Property.GEO, "NAME", "RESOURCE-TYPE");
+          default -> throw new IllegalStateException("Unexpected component");
+        };
+    if (singleton.stream().anyMatch(name -> child.getProperties(name).size() > 1)) invalid();
+    if (child instanceof ComponentContainer<?> nested)
+      for (Component component : nested.getComponents()) {
+        if (!participant
+            || !Set.of("VLOCATION", "VRESOURCE", "VSTATUS").contains(component.getName()))
+          invalid();
+        validateNested(component);
+      }
   }
 
   private static void invalid() {
