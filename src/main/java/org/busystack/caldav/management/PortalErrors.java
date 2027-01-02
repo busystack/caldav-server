@@ -106,12 +106,18 @@ public class PortalErrors {
       title = "Action not allowed";
       message =
           "This account cannot perform that action. Return to a page available to your account.";
+    } else if (failure instanceof StoreException error
+        && error.kind() == StoreException.Kind.PRECONDITION) {
+      // A stale form uses a submitted revision. HTTP 412 requires a conditional request header.
+      status = 409;
+      title = "This form is out of date";
+      message =
+          "The resource or access changed since this form was opened. Reload its management page and review the current state before trying again.";
     } else if (failure instanceof StoreException error) {
       status =
           switch (error.kind()) {
             case NOT_FOUND -> 404;
             case FORBIDDEN -> 403;
-            case PRECONDITION -> 412;
             case LIMIT -> 413;
             default -> 409;
           };
@@ -119,7 +125,6 @@ public class PortalErrors {
           switch (status) {
             case 404 -> "Resource unavailable";
             case 403 -> "Permission required";
-            case 412 -> "This form is out of date";
             case 413 -> "Supported limit exceeded";
             default -> "The action conflicts with current data";
           };
@@ -127,8 +132,6 @@ public class PortalErrors {
           switch (status) {
             case 404, 403 ->
                 "The resource is no longer available to this account. Return to your available resources or ask the owner to review your access.";
-            case 412 ->
-                "The resource or access changed since this form was opened. Reload its management page and review the current state before trying again.";
             case 413 ->
                 "The request exceeds a supported size, count or processing limit. Use a smaller file or selection.";
             default ->

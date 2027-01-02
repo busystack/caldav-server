@@ -24,7 +24,7 @@ export async function qualifyImportProcessInterruption(page,base,waitFor) {
   await waitFor('PORTABILITY_CRASH_RESTARTED');
   await pending;
   const old=await page.goto(new URL(oldPath,base).toString());
-  assert.equal(old.status(),412,'A process restart invalidates pending previews');
+  assert.equal(old.status(),409,'A process restart invalidates pending previews');
   form=await preview();
   await Promise.all([page.waitForURL(url=>url.pathname.startsWith(prefixOf(base)+'/portability/import/')),form.getByRole('button',{name:'Confirm import',exact:true}).click()]);
   await page.getByRole('heading',{name:'Import results',exact:true}).waitFor();

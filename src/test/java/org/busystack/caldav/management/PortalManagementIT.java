@@ -462,7 +462,7 @@ class PortalManagementIT {
                 "true",
                 "expectedGrants",
                 review.grantState()));
-    assertThat(stale.statusCode()).isEqualTo(412);
+    assertThat(stale.statusCode()).isEqualTo(409);
     assertThat(groups.members(auth(admin, true), group, "", 0).rows()).isEmpty();
     denied(() -> dav.permission(reader, collection));
   }
@@ -726,7 +726,7 @@ class PortalManagementIT {
                 "true",
                 "expectedGrants",
                 expected));
-    assertThat(rejected.statusCode()).isEqualTo(412);
+    assertThat(rejected.statusCode()).isEqualTo(409);
     assertThat(groups.members(auth(admin, true), group, "", 0).rows()).isEmpty();
   }
 
@@ -791,7 +791,7 @@ class PortalManagementIT {
     assertThat(pending.statusCode()).isEqualTo(303);
     sharing.direct(auth(owner, true), collection, "portal-reader", "WRITE", "READ");
     var outOfDate = resumeDraft(browser, pending, owner, false);
-    assertThat(outOfDate.statusCode()).isEqualTo(412);
+    assertThat(outOfDate.statusCode()).isEqualTo(409);
     assertThat(outOfDate.body()).contains(sharingPath);
     var current = get(browser, direct);
     assertThat(
@@ -823,7 +823,7 @@ class PortalManagementIT {
     var first = portability.preview(auth(owner, true), collection, event("first-preview"));
     var second = portability.preview(auth(owner, true), collection, event("second-preview"));
     var gone = get(browser, root + first.token());
-    assertThat(gone.statusCode()).isEqualTo(412);
+    assertThat(gone.statusCode()).isEqualTo(409);
     assertThat(gone.body())
         .contains(
             "Import report unavailable", "inspect the destination", "href=\"/team/portability\"");
@@ -1597,7 +1597,7 @@ class PortalManagementIT {
                       "/portability/import/" + token,
                       Map.of("_csrf", replayCsrf, "confirmed", "true"))
                   .statusCode())
-          .isEqualTo(412);
+          .isEqualTo(409);
     } finally {
       sampler.shutdownNow();
       sampler.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -1652,7 +1652,7 @@ class PortalManagementIT {
       var one = executor.submit(operation);
       var two = executor.submit(operation);
       start.countDown();
-      assertThat(List.of(one.get(), two.get())).containsExactlyInAnyOrder(200, 412);
+      assertThat(List.of(one.get(), two.get())).containsExactlyInAnyOrder(200, 409);
     }
     assertThat(calendars.metadataBatch(owner, collection, "", 10)).hasSize(1);
   }

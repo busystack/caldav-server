@@ -220,7 +220,7 @@ try {
   await page.getByRole('heading',{name:'Import results',exact:true}).waitFor();
   await shot(page,'22-import-result');
   const unavailable = await page.goto(base+'/portability/import/00000000-0000-4000-8000-000000000000');
-  check(unavailable.status()===412,'An unavailable import report keeps its error status');
+  check(unavailable.status()===409,'An unavailable import report keeps its error status');
   await page.getByRole('heading',{name:'Import report unavailable',exact:true}).waitFor();
   await shot(page,'30-import-report-unavailable');
   await page.getByRole('link',{name:'Return to this workflow',exact:true}).click();
